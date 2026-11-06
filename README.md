@@ -6,25 +6,82 @@ Python 3.10+，当前服务仅使用标准库。任务与注册信息保存为�
 
 首次拉取请按 [全新环境安装与离线交付](docs/fresh-install.md) 准备三个项目。`python scripts/setup.py` 创建虚拟环境，`scripts/bootstrap.py` 生成自己的私有配置，不依赖开发机 `.local`。无密钥配置模板位于 `config/`。
 
-## 本机启动
+## 获取代码与环境
+
+当前可部署代码在 `featureLou` 分支。全新环境先准备 Git、Python 3.10+；中心不需要 Node.js、Go 或扫描器。Windows 本地联调时，把 Client、Server、Agent 三个仓库放在同级目录。
 
 ```powershell
-cd D:\Desktop\Tanprojects\AgentPlatformServer
-python -m venv .venv
-.venv\Scripts\python.exe scripts\bootstrap.py --agent-id local-agent --site-id local-site --network-id local-lan --worker-profile ..\AgentPlatformAgent\.local\worker.json
-.venv\Scripts\python.exe -m tracegrid_server
+git clone --branch featureLou https://github.com/xnan13179/AgentPlatformServer.git
+cd AgentPlatformServer
 ```
 
-无需预先填写网段。Agent 上报实际网卡与默认路由，中心动态生成当前网络范围；客户端从中心读取并选择检查目标。切换 Wi-Fi/热点后，Agent 定期刷新，客户端点击“检查连接”即可更新。首次初始化询问模型密钥；也可使用 `OPENAI_API_KEY`。本机从旧 Agent 迁移模型设置时显式添加 `--import-agent-model`，原设置不会删除。全部私有配置在 `.local/`，不会打印密钥。
+以下本地命令均在 Server 根目录执行。已有代码时先切换到 `featureLou`，保留自己的私有配置。
+
+## Windows 本地部署
+
+```powershell
+python scripts/setup.py
+.\.venv\Scripts\python.exe scripts\bootstrap.py --worker-profile ..\AgentPlatformAgent\.local\worker.json
+.\.venv\Scripts\python.exe -m tracegrid_server
+```
+
+初始化时输入自己的中转 API Key；默认使用 `https://api.ovooo.cfd/v1`、Responses 协议和 `gpt-6.1-sol`。首次初始化可传 `--base-url https://你的中转地址/v1 --model 模型名称`，也可通过 `OPENAI_API_KEY` 提供密钥；暂不启用模型可加 `--no-model`。已有配置不会被这些参数覆盖，后续修改模型地址、名称或密钥请编辑 `.local/settings.json` 并重启中心。
+
+脚本创建中心 `.local/settings.json`、客户端 `.local/client.json` 和同级 Agent `.local/worker.json`，通信令牌自动独立生成，不打印密钥。它们不上传 GitHub，由每个部署环境自行初始化。无需预先填写网段，范围由 Agent 上报的实际网卡和默认路由确定。本机从旧 Agent 迁移模型设置时可显式添加 `--import-agent-model`，原配置保留。
 
 另一个终端启动采集端：
 
 ```powershell
 cd ..\AgentPlatformAgent
-.venv\Scripts\python.exe -m tracegrid.worker
+python scripts/setup.py --tools sdk
+.\.venv\Scripts\python.exe -m tracegrid.worker
 ```
 
 客户端默认读取同级 Server 的 `.local/client.json`，启动 `npm run desktop`。新任务页只需检查连接、选择采集 Agent 与采集方式、选择默认 IP 或网段、填写检查需求；工具策略由后台安排。多选时，中心分别解析每个 Agent 的默认 IP/网段，生成可并行执行的独立任务。离线地点有历史网络信息时可排队等待，在线地点不受影响；从未上报网卡的 Agent 需先连接。“Agent 主机体检”始终检查所选采集点的部署主机。
+
+Agent 的 SDK 构建需要 Go；只用内置协议可改为 `--tools none`，完整扫描工具构建见 [Agent 部署说明](https://github.com/xnan13179/AgentPlatformAgent/blob/featureLou/README.md)。三个进程在独立终端启动，顺序为 Server → Agent → Client。模块启动写作 `-m tracegrid_server`，不要写成目录路径 `-m .\tracegrid_server\`。
+
+## Linux 服务部署
+
+以下以 Debian/Ubuntu、systemd 和 `/opt/tracegrid-server` 为例。准备 Python 3.10+、`python3-venv`、Git；远程访问还需要域名、HTTPS 证书和 Nginx。系统依赖可通过发行版包管理器安装。
+
+```bash
+sudo apt-get update
+sudo apt-get install python3 python3-venv git nginx
+sudo git clone --branch featureLou https://github.com/xnan13179/AgentPlatformServer.git /opt/tracegrid-server
+sudo useradd --system --user-group --home-dir /opt/tracegrid-server --shell /usr/sbin/nologin tracegrid
+sudo chown -R tracegrid:tracegrid /opt/tracegrid-server
+cd /opt/tracegrid-server
+sudo -u tracegrid python3 scripts/setup.py
+sudo -u tracegrid .venv/bin/python scripts/bootstrap.py \
+  --agent-id office-a --site-id office-a --network-id office-lan \
+  --server-url https://tracegrid.example.com
+```
+
+`tracegrid` 账号已存在时跳过 `useradd`；将示例域名替换为实际中心地址。初始化交互输入模型密钥，生成的文件属于服务账号。`.local/provision/office-a.json` 交付对应 Agent，`.local/client.json` 交付客户端；模型配置留在中心。
+
+安装并启动随仓库提供的服务：
+
+```bash
+sudo install -m 644 deploy/tracegrid-server.service /etc/systemd/system/tracegrid-server.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now tracegrid-server
+sudo systemctl status tracegrid-server --no-pager
+```
+
+服务模板使用 `tracegrid` 账号、项目 `.venv` 和 `.local` 写目录；使用其他安装路径时同步修改模板中的 `WorkingDirectory`、`ExecStart`、`ReadWritePaths`。
+
+远程连接必须经过 HTTPS。先准备域名对应的证书，再复制并编辑代理配置，填入实际域名和证书路径，保留上游 `127.0.0.1:8766`：
+
+```bash
+sudo install -m 644 deploy/nginx.conf.example /etc/nginx/conf.d/tracegrid.conf
+sudoedit /etc/nginx/conf.d/tracegrid.conf
+sudo nginx -t
+sudo systemctl enable --now nginx
+sudo systemctl reload nginx
+```
+
+中心默认仅监听回环端口 `8766`，由 Nginx 对外提供 `443`；部署主机的防火墙或云安全组需允许客户端与 Agent 访问 HTTPS。模型中转也需能从中心访问。诊断中心日志：`sudo journalctl -u tracegrid-server -n 100 --no-pager`。
 
 ## 智能体执行闭环
 
@@ -46,20 +103,18 @@ cd ..\AgentPlatformAgent
 
 ## 多地点部署
 
-1. 在持续运行的 Linux 上部署本项目，重建 `.venv`、初始化私有配置，使用 `deploy/tracegrid-server.service`。中心不需要 root。
-2. 在中心前部署 HTTPS 反向代理，转发到 `127.0.0.1:8766`。客户端和采集端都验证服务器证书；不要使用跳过证书验证的方式。
-3. 为每个采集点运行初始化脚本，例如：
+中心只部署一套，每个网络地点部署一个或多个独立 Agent。为新采集点在中心目录执行，例如新增广州办公室：
 
 ```bash
-.venv/bin/python scripts/bootstrap.py \
-  --agent-id office-a --site-id guangzhou --network-id office-lan \
+sudo -u tracegrid .venv/bin/python scripts/bootstrap.py \
+  --agent-id office-b --site-id guangzhou --network-id guangzhou-lan \
   --name '广州办公室' \
   --server-url https://tracegrid.example.com
 ```
 
-4. 把 `.local/provision/office-a.json` 通过受控方式放到对应采集端的 `.local/worker.json`，使用该平台的 Python 环境及扫描工具，启动 `python -m tracegrid.worker`。采集机只需能访问中心 HTTPS 及允许检查的本地网络。
-5. 后续添加身份后重启中心加载配置。Linux 采集端服务模板位于 Agent 项目 `deploy/tracegrid-collector.service`。高权限工具只在采集机按需要授权；模型密钥不下发给采集机。
-6. 客户端设置 `TRACEGRID_SERVER_PROFILE` 指向私有 `client.json`。中心、Agent、客户端不要求放在同一台机器。
+上例使用新的 `office-b` 身份；已有身份对应的地点与网络不能改写。把生成的 `.local/provision/office-b.json` 放到该采集端 `.local/worker.json`，然后 `sudo systemctl restart tracegrid-server` 加载新身份。Agent 按其 README 创建本机环境并启动，主动访问中心 HTTPS，无需在 Agent 上开放入站控制端口。
+
+客户端设置 `TRACEGRID_SERVER_PROFILE` 指向中心生成的私有 `client.json`。同一 Agent 身份同时只运行一个实例；不同地点使用独立 `agentId/siteId/networkId`。中心、Agent、客户端不要求部署在同一台机器，模型密钥仅保存在中心。
 
 网络发现不等于远程系统配置审计。对每台主机做本机配置体检，需要该主机部署 Agent；当前尚未加入远程 SSH/WinRM 凭证审计。
 
