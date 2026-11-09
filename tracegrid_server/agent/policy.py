@@ -2,7 +2,7 @@
 DONE = {'completed', 'partial', 'skipped'}
 DISCOVERY = {'neighbor_inventory', 'dns_cache', 'local_discovery', 'dns_ptr', 'arp_probe',
              'nmap_host_probes', 'naabu_discovery', 'zmap_discovery', 'nmap_discovery',
-             'icmp_echo', 'tcp_connect', 'udp_discovery', 'neighbor_refresh'}
+             'icmp_echo', 'tcp_connect', 'udp_discovery', 'neighbor_refresh', 'response_verify'}
 
 
 def eligible_steps(plan, results):

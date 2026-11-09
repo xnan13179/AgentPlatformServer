@@ -15,6 +15,7 @@ from unittest.mock import patch
 from tracegrid_server.application.runtime import Runtime
 from tracegrid_server.config import Settings
 from tracegrid_server.domain.network.plan import default_plan
+from tracegrid_server.domain.host_plan import validate_host_plan
 from tracegrid_server.domain.snapshots import client_snapshot
 from tracegrid_server.storage.database import Database
 from tracegrid_server.transport.http import make_server
@@ -28,8 +29,18 @@ from tracegrid.worker.config import WorkerSettings
 
 
 class Assistant:
-    def plan(self, *_):
+    def plan(self, request, capabilities):
+        if request['mode'] == 'local':
+            return validate_host_plan({'summary': 'synthetic host plan', 'steps': [
+                {'id': 'inventory', 'tool': 'local_inventory', 'dependsOn': [], 'reason': '观察部署主机'},
+                {'id': 'review', 'tool': 'host_review', 'dependsOn': ['inventory'], 'reason': '汇总本轮证据'}]})
         return default_plan()
+
+    def decide(self, run, candidates, *_):
+        return {'stepId': candidates[0]['id'], 'reason': 'synthetic model selected a ready action'}
+
+    def plan_checks(self, *_):
+        return {'summary': 'synthetic observation-based plan; no applicable service tools', 'steps': []}
 
     def answer(self, *_):
         return '合成证据分析，非漏洞验证。'
@@ -39,7 +50,7 @@ class CenterTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.settings = Settings(token='fixture-client-' * 4, port=0, data_dir=self.root,
+        self.settings = Settings(token='fixture-client-' * 4, port=0, data_dir=self.root, config_file=self.root / 'settings.json',
             agents={key: {'token': ('fixture-' + key + '-') * 6, 'siteId': 'site-' + key,
                           'networkId': 'lan-' + key, 'name': '采集点 ' + key,
                           'allowedScopes': ['192.168.50.0/24']}
@@ -75,14 +86,20 @@ class CenterTests(unittest.TestCase):
             inventory=inventory or (lambda _: {'hostname': 'fixture-' + ident, 'os': 'fixture', 'addresses': ['127.0.0.1'], 'notes': []}),
             health=health or (lambda *_: []))
         collector = Collector(settings, runtime=runtime, describe=lambda: {
-            'version': 'fixture', 'network': {'available': True, 'interfaces': [{'cidr': '192.168.50.0/24', 'defaultRoute': True, 'scanAllowed': True}]},
-            'networkTools': [], 'execution': {'elevated': False}})
+            'version': 'fixture', 'agentLoopVersion': 2, 'network': {'available': True, 'interfaces': [{'cidr': '192.168.50.0/24', 'defaultRoute': True, 'scanAllowed': True}]},
+            'networkTools': [], 'hostTools': [{'id': name, 'available': True} for name in ('local_inventory', 'host_review')], 'execution': {'elevated': False}})
+        runtime.host.tools = SimpleNamespace(capabilities=lambda: [], execute=lambda tool, request: runtime.inventory(request['scope']))
         self.workers.append(collector)
         return collector
 
     def create(self, **changes):
-        return self.runtime.create({'requestId': 'fixture-submission', 'mode': 'local', 'scope': '127.0.0.1',
+        runs = self.runtime.create({'requestId': 'fixture-submission', 'mode': 'local', 'scope': '127.0.0.1',
                                     'agentIds': ['a', 'b'], 'analyze': True, **changes})
+        for _ in range(100):
+            if not any(self.runtime.get(run['id']).get('planning') for run in runs):
+                break
+            time.sleep(.001)
+        return [self.runtime.get(run['id']) for run in runs]
 
     def pump(self, workers, ids):
         for _ in range(150):
@@ -284,7 +301,7 @@ class CenterTests(unittest.TestCase):
                 return {'available': False, 'status': 'skipped', 'reason': 'synthetic unavailable', 'hosts': []}
         a = self.worker('a')
         describe = a.describe
-        a.describe = lambda: {**describe(), 'agentLoopVersion': 1}
+        a.describe = lambda: {**describe(), 'agentLoopVersion': 2}
         a.runtime.network.tools = Tools()
         a.runtime.network.assistant.chooser = a._choose_step
         a.tick()
@@ -297,7 +314,7 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(observed[0][0], 0)
         self.assertGreater(observed[-1][0], 0)
         self.assertTrue(all(item['source'] == 'model' for item in finished['agentState']['decisions']))
-        self.assertTrue(any('智能体安排' in op['title'] for op in finished['operations']))
+        self.assertTrue(any('AI 决策' in op['title'] for op in finished['operations']))
         self.assertEqual(self.runtime.agent.memory.recall({**finished, 'id': 'new-run'})[0]['id'], run['id'])
 
     def test_cancel_while_decision_is_pending_never_executes_the_selected_tool(self):
@@ -316,7 +333,7 @@ class CenterTests(unittest.TestCase):
                 return {'available': False, 'status': 'skipped', 'hosts': []}
         a = self.worker('a')
         describe = a.describe
-        a.describe = lambda: {**describe(), 'agentLoopVersion': 1}
+        a.describe = lambda: {**describe(), 'agentLoopVersion': 2}
         a.runtime.network.tools = Tools()
         a.runtime.network.assistant.chooser = a._choose_step
         a.tick()

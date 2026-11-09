@@ -18,14 +18,19 @@ class Settings:
     host: str = '127.0.0.1'
     port: int = 8766
     data_dir: Path = ROOT / '.local/data'
+    config_file: Path = ROOT / '.local/settings.json'
+    api_key_source: str = 'settings-file'
 
     @classmethod
     def load(cls):
-        raw = json.loads(Path(os.environ.get('TRACEGRID_SERVER_CONFIG', ROOT / '.local/settings.json')).read_text(encoding='utf-8-sig'))
+        config_file = Path(os.environ.get('TRACEGRID_SERVER_CONFIG', ROOT / '.local/settings.json'))
+        raw = json.loads(config_file.read_text(encoding='utf-8-sig'))
         model = raw.get('model', {})
-        settings = cls(token=raw['token'], agents=raw.get('agents', {}), api_key=os.environ.get('OPENAI_API_KEY', model.get('apiKey', '')),
+        environment = not model.get('managedInUi') and 'OPENAI_API_KEY' in os.environ
+        settings = cls(token=raw['token'], agents=raw.get('agents', {}), api_key=os.environ['OPENAI_API_KEY'] if environment else model.get('apiKey', ''),
                        base_url=model.get('baseUrl', cls.base_url).rstrip('/'), model=model.get('name', cls.model),
-                       reasoning=model.get('reasoning', 'high'), host=raw.get('host', '127.0.0.1'), port=int(raw.get('port', 8766)))
+                       reasoning=model.get('reasoning', 'high'), host=raw.get('host', '127.0.0.1'), port=int(raw.get('port', 8766)),
+                       config_file=config_file, api_key_source='environment' if environment else 'settings-ui' if model.get('managedInUi') else 'settings-file')
         url = urlsplit(settings.base_url)
         if url.scheme != 'https' or not url.hostname or url.username or url.password or url.query or url.fragment:
             raise ValueError('模型接口必须使用不含凭据的 HTTPS 地址')

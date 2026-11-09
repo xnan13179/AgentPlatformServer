@@ -15,6 +15,8 @@
 | --- | --- | --- |
 | GET | `/v1/status` | 中心模型配置状态与采集点在线/能力清单，不返回密钥 |
 | GET | `/v1/agents` | 站点、网络区域、Agent、当前网卡范围及最近心跳 |
+| GET/POST | `/v1/settings/model` | 读取脱敏设置；保存模型配置必须附带匹配当前配置的 validationToken，成功后生效（仅清除密钥除外） |
+| POST | `/v1/settings/model/test` | 用请求体中的待保存配置验证工具调用和文字往返，成功返回 validationToken，5 分钟有效，不写配置、不派发扫描 |
 | POST | `/v1/runs` | 传原有采集参数及 `agentIds`；返回首个任务及 `relatedRuns` |
 | GET | `/v1/runs` | 恢复中心历史任务 |
 | GET | `/v1/runs/{id}` | 任务最新 revision 快照 |
@@ -28,9 +30,9 @@
 1. `POST /v1/agent/heartbeat`：上报实际网卡、工具能力、执行权限。中心以认证身份记录 `lastSeen`，超过 30 秒无心跳显示离线。
 2. `POST /v1/agent/claim`：返回 `assignment` 或 null。派发含稳定任务 ID、执行请求、中心计划、租约令牌、控制版本和期望状态。同一 Agent 同时最多一个已领取任务；不同 Agent 并行。
 3. `POST /v1/agent/runs/{id}/report`：传 `leaseToken` 和采集快照。中心确认 `ackRevision`，并返回 `desiredStatus` 与 `commandVersion`。已确认的操作和证据仅允许追加，不可覆盖、删除；旧 revision 幂等确认。
-4. `POST /v1/agent/runs/{id}/decision`：逐步智能体编排专用，传相同租约与当前快照。中心先保存证据，再返回依赖已就绪的 `stepId/tool/reason/source/checkpoint`；相同检查点重试复用决策。`source` 区分 `model/fallback`。任务暂停或取消时返回 `deferred`。
+4. `POST /v1/agent/runs/{id}/decision`：传相同租约与当前快照。中心先保存证据，再返回依赖已就绪的 `stepId/tool/reason/source/checkpoint/plan`；相同检查点重试复用模型决策，`source` 必须为 `model`。发现结束及服务检查后，模型可更新 `plan` 的剩余步骤；采集端校验不能删除或更改已执行步骤。模型不可用返回 `deferred=true, blockedBy=model`，暂停或取消也返回 `deferred`。
 
-新采集端在心跳中声明 `agentLoopVersion=1`，中心为其新网络任务派发 `agentLoop=true`。每项操作完成并保存后请求下一次决策，采集端重新校验就绪条件。未声明此能力的旧采集端仍执行原计划，已有任务保持兼容。
+新采集端在心跳中声明 `agentLoopVersion=2` 并附带 hostTools，中心为新网络/主机任务派发 `agentLoop=true`。每项操作完成保存后请求下一次决策，采集端重新校验就绪条件。旧采集端不能领取新闭环任务，任务暂停等待升级后恢复；历史任务保持证据兼容。
 
 领取后先持久化任务再执行。断网时已经开始的工具保存本地结果；逐步模式在下一次决策不可达时暂停，旧计划模式继续既定步骤。恢复后重传，未收到终态确认前不丢弃任务。中心不会因暂时心跳超时把同一任务派给其他 Agent，避免重复扫描。执行器重启先暂停未结束记录，重新联系中心后按原游标恢复。
 
@@ -41,6 +43,8 @@
 可向操作者展示的参数错误返回 HTTP 400、具体 `error` 和 `code`；例如 `NETWORK_UNAVAILABLE`、`SCOPE_NOT_ON_AGENT_NETWORK`。内部异常不向客户端暴露堆栈或配置。
 
 失败的网络任务若已保存计划和采集租约，可通过 `resume` 重试未完成步骤。中心复用原任务、租约与证据确认版本，采集端按保存的原子游标继续，保留失败历史；已完成工具不重跑。同一采集点已有其他任务执行时，需等待其结束后重试。旧只读归档任务不能恢复执行。
+
+模型阻塞保存在 `agentState.blockedAt`：`planning/collecting/analysis`。`resume` 仅重试相应阶段，分析失败不会重新扫描。最终分析的短暂模型故障最多自动重试两次；失败记录保存在 `analysisFailures`，最近一次可诊断错误保存在 `agentState.lastError`，包含错误分类、说明、是否可重试及可用的 HTTP 状态，不保存中转响应正文或密钥。客户端快照中的 `discoveryReport` 分别统计 responded 与 candidate，并展示各工具的记录/状态；采集视点不计入发现资源。节点的可选 `verification` 字段保存 `state`（`responded/no_response/limited/not_checked`）、说明与证据引用；`discoveryReport.verification` 汇总候选线索的复核无响应、受限、缺少记录及待复核数量。名称或缓存线索不能自动升级为响应资源，历史任务缺少的复核记录也不会回填为已检查。
 
 ## 数据与模型边界
 

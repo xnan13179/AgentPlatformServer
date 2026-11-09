@@ -7,7 +7,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from ..domain.agents import allowed, identifier, online
 from ..domain.scope import validate_request
-from ..domain.network.plan import validate_plan, default_plan
+from ..domain.network.plan import validate_plan
+from ..model.responses import ModelError
+from ..domain.host_plan import validate_host_plan
 from ..domain.snapshots import accept_snapshot, client_snapshot
 from ..domain.run_state import retryable
 from ..domain.network.scopes import interface_scopes
@@ -15,6 +17,8 @@ from ..domain.errors import RequestError
 from ..domain.presentation import agent_name, agent_location
 from ..agent.engine import AgentEngine
 from .operations import now, operation
+from .model_analysis import analyze_run
+from ..model.errors import failure_detail
 
 TERMINAL = {'completed', 'partial', 'failed', 'cancelled'}
 
@@ -32,6 +36,7 @@ class Runtime:
         self.lock = threading.RLock()
         self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix='control-center')
         self.chat_locks = {}
+        self.active_analysis = set()
         self.agent = AgentEngine(database, assistant)
         # Work interrupted by a center restart is recoverable from durable snapshots.
         for run in self.db.all('run'):
@@ -58,12 +63,13 @@ class Runtime:
         policy = self.settings.agents[ident]
         network = body.get('network', {})
         tools = body.get('networkTools', [])
-        if not isinstance(network, dict) or not isinstance(network.get('interfaces', []), list) or not isinstance(tools, list):
+        host_tools = body.get('hostTools', [])
+        if not isinstance(network, dict) or not isinstance(network.get('interfaces', []), list) or not isinstance(tools, list) or not isinstance(host_tools, list):
             raise ValueError('Agent 能力格式无效')
         agent = {'id': ident, 'name': policy['name'], 'siteId': policy['siteId'], 'networkId': policy['networkId'],
-                 'lastSeen': now(), 'network': network, 'networkTools': tools,
+                 'lastSeen': now(), 'network': network, 'networkTools': tools, 'hostTools': host_tools,
                  'execution': body.get('execution', {}), 'version': str(body.get('version', ''))[:40],
-                 'agentLoopVersion': 1 if body.get('agentLoopVersion') == 1 else 0}
+                 'agentLoopVersion': body.get('agentLoopVersion') if body.get('agentLoopVersion') in (1, 2) else 0}
         self.db.put('agent', agent)
         return {'agentId': ident, 'siteId': policy['siteId'], 'networkId': policy['networkId'], 'heartbeatSeconds': 5}
 
@@ -99,6 +105,10 @@ class Runtime:
         if any(agent is None for agent in agents):
             raise RequestError('所选采集 Agent 不存在或已禁用')
         mode = raw.get('mode', 'local')
+        if mode == 'tcp':
+            # The legacy fixed TCP endpoint must not bypass the intelligent planner.
+            raw = {**raw, 'mode': 'network'}
+            mode = 'network'
         per_agent_network = raw.get('useAgentNetwork', False)
         per_agent_address = raw.get('useAgentAddress', False)
         if type(per_agent_address) is not bool or per_agent_address and (mode != 'network' or per_agent_network):
@@ -146,17 +156,19 @@ class Runtime:
                 run = {'id': ident, 'revision': 1, 'createdAt': now(), 'submissionId': request['requestId'], 'submission': signature,
                        'groupId': group, 'agentId': agent['id'], 'siteId': agent['siteId'], 'siteName': agent['name'], 'networkId': agent['networkId'],
                        'agentAddress': agent_location(agent.get('network'))['address'], 'agentNetwork': agent_location(agent.get('network'))['network'],
-                       'agentLoop': mode == 'network' and agent.get('agentLoopVersion') == 1,
+                       'environment': {'network': copy.deepcopy(agent.get('network')), 'tools': copy.deepcopy(agent.get('networkTools', [])),
+                                       'execution': copy.deepcopy(agent.get('execution', {})), 'agentVersion': agent.get('version'), 'observedAt': agent.get('lastSeen')},
+                       'agentLoop': mode in ('network', 'local'),
                        'selectedAgentIds': requested if mode == 'chat' else [agent['id']], 'request': local_request, 'executionRequest': execution,
-                       'status': 'completed' if mode == 'chat' else 'running', 'phase': 'finished' if mode == 'chat' else 'planning' if mode == 'network' else 'queued',
+                       'status': 'completed' if mode == 'chat' else 'running', 'phase': 'finished' if mode == 'chat' else 'planning' if mode in ('network', 'local') else 'queued',
                        'dispatchState': 'chat' if mode == 'chat' else 'queued', 'desiredStatus': 'running', 'commandVersion': 0,
-                       'planning': mode == 'network', 'operations': [], 'evidence': [], 'processed': 0, 'total': 0,
+                       'planning': mode in ('network', 'local'), 'operations': [], 'evidence': [], 'processed': 0, 'total': 0,
                        'summary': '控制中心已连接。可指定采集点进行资源发现与安全体检。' if mode == 'chat' else '', 'error': ''}
                 if runs:
                     run['parentRunId'] = runs[0]['id']
                 self.db.put('run', run)
                 runs.append(run)
-                if mode == 'network':
+                if mode in ('network', 'local'):
                     self.pool.submit(self._prepare, ident)
             return runs
 
@@ -164,11 +176,13 @@ class Runtime:
         run = self.get(ident)
         agent = self._agent(run['agentId'])
         try:
-            plan = validate_plan(self.assistant.plan(run['request'], agent['networkTools']))
+            host = run['request']['mode'] == 'local'
+            validator = validate_host_plan if host else validate_plan
+            plan = validator(self.assistant.plan(run['request'], agent.get('hostTools' if host else 'networkTools', [])))
             source, reason = 'model', ''
-        except Exception:
-            plan = default_plan(agent['networkTools'])
-            source, reason = 'fallback', '模型规划不可用，中心采用已公开基线计划；不冒充模型规划。'
+        except Exception as error:
+            self._model_blocked(ident, 'planning', 'AI 任务规划未完成；未派发扫描工具。请检查模型配置与连接后点击继续。', error)
+            return
         def save(value):
             value['plan'] = {**plan, 'source': source, 'fallbackReason': reason}
             value['stepResults'] = {}
@@ -176,9 +190,26 @@ class Runtime:
             value['planning'] = False
             value['agentState'] = {'version': 1, 'goal': value['request'].get('note', ''),
                                    'phase': 'finished' if value['status'] in TERMINAL else 'planned',
-                                   'decisions': [], 'skills': ['network-discovery', 'service-assessment', 'risk-review']}
+                                   'decisions': [], 'skills': ['host-health'] if host else ['network-discovery', 'service-assessment', 'risk-review']}
             if value['dispatchState'] != 'finished':
-                value['phase'] = 'queued'
+                value['phase'] = 'queued' if value['desiredStatus'] == 'running' else 'planning'
+            value['error'] = ''
+        self.update(ident, save)
+
+    def _model_blocked(self, ident, phase, message, error=None):
+        detail = {**failure_detail(error), 'at': now()} if error else None
+        if detail:
+            message += ' 原因：' + detail['message']
+        def save(value):
+            value['planning'] = False
+            if value['desiredStatus'] == 'cancelled' or value['status'] in TERMINAL:
+                return
+            value.update(status='paused', desiredStatus='paused', phase=phase, error=message)
+            value['commandVersion'] += 1
+            state = value.setdefault('agentState', {'version': 2, 'decisions': []})
+            state.update(phase='waiting_model', blockedAt=phase, message=message)
+            if detail:
+                state['lastError'] = detail
         self.update(ident, save)
 
     def claim(self, agent_id):
@@ -190,6 +221,13 @@ class Runtime:
             queued = [run for run in runs if run['status'] == 'running' and not run.get('planning')
                       and run.get('dispatchState') == 'queued' and run['desiredStatus'] == 'running']
             if not queued:
+                return None
+            expected = 2
+            if queued[0].get('agentLoop') and self._agent(agent_id).get('agentLoopVersion', 0) < expected:
+                def wait_for_upgrade(value):
+                    value.update(status='paused', desiredStatus='paused', error='采集端版本不支持当前智能体动态计划，请更新 Agent 后点击继续。')
+                    value['agentState'].update(phase='waiting_collector', blockedAt='collector')
+                self.update(queued[0]['id'], wait_for_upgrade)
                 return None
             run = self.update(queued[0]['id'], lambda value: value.update(dispatchState='leased', leaseToken=secrets.token_urlsafe(32), phase='collecting'))
             return self._assignment(run)
@@ -205,12 +243,23 @@ class Runtime:
             raise ValueError('此任务未启用逐步智能体编排')
         if run['desiredStatus'] != 'running':
             return {'deferred': True}
-        decision = self.agent.choose(run, self._agent(agent_id)['networkTools'])
+        try:
+            self.agent.assistant = self.assistant
+            decision = self.agent.choose(run, self._agent(agent_id).get('hostTools' if run['request']['mode'] == 'local' else 'networkTools', []))
+        except ModelError as error:
+            message = 'AI 动作决策或后续体检规划未完成；未启动下一项工具，已有证据保留。请恢复模型后点击继续。'
+            self._model_blocked(ident, 'collecting', message, error)
+            return {'deferred': True, 'reason': message, 'blockedBy': 'model'}
+        # A pause/cancel can arrive while the provider is responding.
+        if self.get(ident)['desiredStatus'] != 'running':
+            return {'deferred': True}
         def save(value):
             state = value.setdefault('agentState', {'version': 1, 'decisions': []})
             if not decision.get('done') and not any(item.get('checkpoint') == decision['checkpoint'] for item in state['decisions']):
                 state['decisions'].append(decision)
             state['phase'] = 'observing' if decision.get('done') else 'executing'
+            state.pop('blockedAt', None)
+            state.pop('message', None)
         self.update(ident, save)
         return decision
 
@@ -256,30 +305,29 @@ class Runtime:
             return {'ackRevision': run.get('workerRevision', 0), 'desiredStatus': run['desiredStatus'], 'commandVersion': run['commandVersion']}
 
     def _analyze(self, ident):
-        run = self.get(ident)
-        status = run.get('collectionStatus', 'partial')
-        try:
-            answer = self.assistant.answer({**client_snapshot(run), 'status': status, 'collectionComplete': True},
-                                          '总结本次采集与体检，引用证据，说明站点、检查缺口和下一步建议。')
-            def save(value):
-                item = operation(value, 'AI 证据解读', answer, 'health', evidence='AI-' + ident)
-                item['source'] = '控制中心 · 模型解释，非工具验证结果'
-                value.update(aiSummary=answer, status='cancelled' if value['desiredStatus'] == 'cancelled' else status,
-                             phase='finished', summary=value['summary'] + '\n\n' + answer)
-                if value.get('agentState'):
-                    value['agentState']['phase'] = 'finished'
-            self.update(ident, save)
-        except Exception:
-            self.update(ident, lambda value: value.update(status='cancelled' if value['desiredStatus'] == 'cancelled' else 'partial', phase='finished',
-                        summary=value['summary'] + '\n中心 AI 解读未完成；实际采集和规则证据已保留。'))
-        finally:
-            self.agent.memory.remember(self.get(ident))
+        analyze_run(self, ident)
 
     def command(self, ident, action):
         if action not in ('pause', 'resume', 'cancel'):
             raise ValueError('未知任务指令')
         with self.lock:
             run = self.get(ident)
+            blocked_at = run.get('agentState', {}).get('blockedAt')
+            if action == 'resume' and run['status'] == 'paused' and blocked_at:
+                def resume_model(value):
+                    value.update(status='running', desiredStatus='running', error='')
+                    value['commandVersion'] += 1
+                    value['agentState']['phase'] = 'retrying_model'
+                    if blocked_at == 'planning':
+                        value.update(planning=True, phase='planning')
+                    elif blocked_at == 'collector':
+                        value['phase'] = 'queued'
+                result = self.update(ident, resume_model)
+                if blocked_at == 'planning':
+                    self.pool.submit(self._prepare, ident)
+                elif blocked_at == 'analysis':
+                    self.pool.submit(self._analyze, ident)
+                return result
             retry = action == 'resume' and retryable(run)
             if run['status'] in TERMINAL and not retry:
                 raise ValueError('任务已结束，请新建任务；已有证据保留')
@@ -293,7 +341,9 @@ class Runtime:
             def change(value):
                 value['desiredStatus'] = {'pause': 'paused', 'resume': 'running', 'cancel': 'cancelled'}[action]
                 value['commandVersion'] += 1
-                if retry:
+                if value.get('phase') == 'analysis' and action == 'cancel':
+                    value.update(status='cancelled', phase='finished', error='')
+                elif retry:
                     # Keep the original lease, confirmed evidence and worker revision.
                     # The collector applies this new control version to its saved cursor.
                     value.update(dispatchState='leased', status='running', phase='collecting', error='')

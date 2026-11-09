@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 from ..domain.agents import authenticate
 from ..domain.snapshots import client_snapshot
 from ..domain.errors import RequestError
+from ..application.model_settings import public_model, update_model, test_model
+from ..model.responses import ModelError
 
 
 def make_server(settings, runtime):
@@ -64,9 +66,17 @@ def make_server(settings, runtime):
                     agents = runtime.agents()
                     primary = next((agent for agent in agents if agent['online']), agents[0] if agents else {})
                     return self.reply(200, {'schemaVersion': 1, 'name': 'TraceGrid 控制中心', 'version': '0.1.0',
-                        'model': settings.model, 'modelConfigured': bool(settings.api_key), 'agents': agents,
+                        'model': runtime.settings.model, 'modelConfigured': bool(runtime.settings.api_key), 'agents': agents,
                         'network': primary.get('network'), 'networkTools': primary.get('networkTools', []),
                         'capabilities': ['multi-agent', 'site-scoped-evidence', 'central-ai', 'chat-task-orchestration', 'evidence-decision-loop', 'site-scoped-memory']})
+                if path == '/v1/settings/model':
+                    if self.command == 'GET':
+                        return self.reply(200, public_model(runtime.settings))
+                    if self.command == 'POST':
+                        with runtime.lock:
+                            return self.reply(200, update_model(runtime, body))
+                if self.command == 'POST' and path == '/v1/settings/model/test':
+                    return self.reply(200, test_model(runtime, body))
                 if self.command == 'GET' and path == '/v1/agents':
                     return self.reply(200, {'agents': runtime.agents()})
                 if self.command == 'GET' and path == '/v1/runs':
@@ -94,6 +104,8 @@ def make_server(settings, runtime):
                 self.reply(400, {'error': str(error), 'code': error.code})
             except (ValueError, TypeError):
                 self.reply(400, {'error': '参数无效，请核对采集点、目标范围和任务状态'})
+            except ModelError as error:
+                self.reply(502, {'error': str(error)})
             except Exception:
                 self.reply(502, {'error': '中心请求未完成，已记录的任务和证据保留'})
 

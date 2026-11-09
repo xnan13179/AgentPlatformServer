@@ -14,11 +14,18 @@ SPECS = {
     'tcp_connect': ('资源发现', 'TCP 端口观测'),
     'udp_discovery': ('资源发现', 'UDP 设备发现 · NBNS/mDNS/SSDP/WSD'),
     'neighbor_refresh': ('资源发现', '复核探测后的邻居缓存'),
+    'response_verify': ('资源发现', '已发现资源线索的多协议补充复核'),
     'nmap_services': ('服务识别', 'Nmap 轻量服务识别'),
     'http_headers': ('服务体检', 'HTTP 响应头体检'),
     'tls_certificate': ('服务体检', 'TLS 证书与协议检查'),
     'ssh_banner': ('服务识别', 'SSH Banner 识别'),
     'nuclei_baseline': ('服务体检', 'Nuclei HTTP 配置规则'),
+    'nmap_smb_audit': ('服务体检', 'SMB 协议与签名配置'),
+    'nmap_ssh_audit': ('服务体检', 'SSH 算法与主机公钥'),
+    'nmap_tls_audit': ('服务体检', 'TLS 协议与密码套件'),
+    'nmap_database_audit': ('服务体检', 'MySQL / Redis 协议与信息暴露'),
+    'nmap_rdp_audit': ('服务体检', 'RDP 加密与身份验证协商'),
+    'nmap_smb_vuln': ('服务体检', 'SMB MS17-010 漏洞检测'),
     'exposure_review': ('风险分析', '暴露面规则复核'),
 }
 
@@ -27,8 +34,8 @@ def validate_plan(raw):
     if not isinstance(raw, dict) or set(raw) != {'summary', 'steps'}:
         raise ValueError('计划格式无效')
     steps = raw['steps']
-    if not isinstance(steps, list) or not 1 <= len(steps) <= 24:
-        raise ValueError('计划必须包含 1–24 项原子操作')
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 32:
+        raise ValueError('计划必须包含 1–32 项原子操作')
     if not isinstance(raw['summary'], str):
         raise ValueError('计划摘要无效')
     seen, tools, normalized = set(), set(), []
@@ -42,11 +49,12 @@ def validate_plan(raw):
         if tool not in SPECS or tool in tools or not isinstance(deps, list) or any(not isinstance(dep, str) or dep not in seen for dep in deps):
             raise ValueError('工具不在清单中、重复或依赖顺序无效')
         # Discovery must precede all active service probes; the model cannot supply targets or commands.
-        if tool in ('neighbor_refresh', 'nmap_services', 'http_headers', 'tls_certificate', 'ssh_banner', 'nuclei_baseline', 'exposure_review') and 'tcp_connect' not in tools:
+        requires_tcp = tool == 'neighbor_refresh' or SPECS[tool][0] in ('服务识别', '服务体检', '风险分析')
+        if requires_tcp and 'tcp_connect' not in tools:
             raise ValueError('服务识别与体检需要已授权 TCP 观测作为前置步骤')
         if tool == 'tcp_connect':
             tcp_id = ident
-        if tool in ('nmap_services', 'http_headers', 'tls_certificate', 'ssh_banner', 'nuclei_baseline', 'exposure_review') and tcp_id not in deps:
+        if requires_tcp and tcp_id not in deps:
             deps = list(dict.fromkeys(deps + [tcp_id]))
         if not isinstance(step['reason'], str):
             raise ValueError('步骤理由无效')
@@ -76,6 +84,19 @@ def validate_plan(raw):
     discovery = {step['id'] for step in normalized if SPECS[step['tool']][0] == '资源发现'}
     if any(any(dep not in discovery for dep in step['dependsOn']) for step in normalized if step['id'] in discovery):
         raise ValueError('资源发现不能依赖服务体检；请先完成发现阶段')
+    # A task may finish only after an explicit final response check. The model still chooses/dispatches it.
+    verify = next((step for step in normalized if step['tool'] == 'response_verify'), None)
+    other_discovery = [step for step in normalized if step['id'] in discovery and step['tool'] != 'response_verify']
+    if verify and any(verify['id'] in step['dependsOn'] for step in other_discovery):
+        raise ValueError('补充复核必须在其他发现完成后执行，不能作为其他发现的前置条件')
+    if verify is None:
+        ident = 'verify-responses'
+        while ident in seen:
+            ident += 'x'
+        verify = {'id': ident, 'tool': 'response_verify', 'dependsOn': [],
+                  'reason': '结束发现前，对已发现但未收到有效响应的资源线索进行一次独立多协议复核；逐条保留响应、无响应或受限结果，不自动判定离线。'}
+    verify = {**verify, 'dependsOn': [step['id'] for step in other_discovery]}
+    normalized = other_discovery + [verify] + [step for step in normalized if step['id'] not in discovery]
     return {'summary': raw['summary'][:1000], 'steps': normalized}
 
 

@@ -1,6 +1,7 @@
 """Validate incremental evidence and project site-scoped identities without rewriting raw records."""
 import copy
 from .run_state import retryable
+from .discovery_report import discovery_report
 
 STATES = {'running', 'paused', 'completed', 'partial', 'cancelled', 'failed'}
 
@@ -41,6 +42,8 @@ def accept_snapshot(job, snapshot):
 def client_snapshot(run):
     result = copy.deepcopy(run)
     result['retryable'] = retryable(run)
+    if run.get('request', {}).get('mode') == 'network':
+        result['discoveryReport'] = discovery_report(run)
     for key in ('leaseToken', 'executionRequest', 'workerSnapshot', 'legacySnapshot', 'planning', 'submission'):
         result.pop(key, None)
     namespace = result.get('networkId')

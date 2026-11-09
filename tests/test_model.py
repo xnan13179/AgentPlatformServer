@@ -23,7 +23,8 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(body['reasoning'], {'effort': 'high'})
         self.assertFalse(body['store'])
         self.assertIn('reasoning.encrypted_content', body['include'])
-        self.assertEqual(opener.timeout, 90)
+        self.assertEqual(opener.timeout, 180)
+        self.assertFalse(body['stream'])
 
     def test_provider_error_does_not_expose_body_or_key(self):
         model = ResponsesModel(Settings(token='fixture-token', api_key='fixture-sensitive-key'))
@@ -39,6 +40,22 @@ class ModelTests(unittest.TestCase):
 
     def test_redirects_are_never_followed(self):
         self.assertIsNone(NoRedirect().redirect_request(None, None, 302, '', {}, 'https://other.invalid'))
+
+    def test_streaming_relay_and_invalid_responses_are_handled_without_leaking_payload(self):
+        from unittest.mock import Mock
+        model = ResponsesModel(Settings(token='fixture-token', api_key='fixture-key'))
+        response = {'status': 'completed', 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'OK'}]}]}
+        model.opener = Mock()
+        model.opener.open.return_value = io.BytesIO(('data: ' + json.dumps({'type': 'response.completed', 'response': response}) + '\n\ndata: [DONE]\n\n').encode())
+        self.assertEqual(model.respond([], [])[0]['content'][0]['text'], 'OK')
+        for raw in (b'<html>private relay error</html>', b'[]', b'{"output":[null]}', b'data: {"type":"response.output_text.delta","delta":"partial"}\n\n'):
+            model.opener.open.return_value = io.BytesIO(raw)
+            with self.assertRaises(ModelError) as raised:
+                model.respond([], [])
+            self.assertNotIn('private', str(raised.exception))
+        model.opener.open.side_effect = TimeoutError('private connection details')
+        with self.assertRaisesRegex(ModelError, '超时'):
+            model.respond([], [])
 
 
 if __name__ == '__main__':

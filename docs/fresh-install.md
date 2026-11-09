@@ -21,7 +21,7 @@ python scripts/setup.py
 .venv\Scripts\python.exe scripts/bootstrap.py --worker-profile ..\AgentPlatformAgent\.local\worker.json
 ```
 
-初始化询问自己的中转 API Key，也支持 `OPENAI_API_KEY`。用 `--base-url`、`--model` 指定中转和模型；暂不启用模型可加 `--no-model`。脚本生成随机独立令牌、中心 `.local/settings.json`、`.local/client.json` 和 Agent 的 `.local/worker.json`。重复初始化保留已有身份与配置。
+初始化询问自己的中转 API Key，也支持 `OPENAI_API_KEY`。用 `--base-url`、`--model` 指定中转和模型；可加 `--no-model` 先部署。启动客户端后，在设置中保存中心地址、客户端令牌以及中转站模型配置，模型设置即时生效。模型未配置或不可用时任务暂停，不自动扫描。脚本生成随机独立令牌、中心 `.local/settings.json`、`.local/client.json` 和 Agent 的 `.local/worker.json`。重复初始化保留已有身份与配置。
 
 在 Client 项目中运行：
 

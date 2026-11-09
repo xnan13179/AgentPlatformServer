@@ -10,6 +10,7 @@ from tracegrid_server.agent.engine import AgentEngine
 from tracegrid_server.agent.policy import eligible_steps
 from tracegrid_server.domain.network.plan import default_plan, validate_plan
 from tracegrid_server.model.decision import choose_next
+from tracegrid_server.model.responses import ModelError
 from tracegrid_server.storage.database import Database
 
 
@@ -59,10 +60,9 @@ class AgentEngineTests(unittest.TestCase):
                          {'stepId': run['plan']['steps'][0]['id'], 'reason': '执行', 'command': 'unregistered'}):
             engine = AgentEngine(self.db, SimpleNamespace(decide=lambda *args: response))
             run['id'] += '-next'
-            decision = engine.choose(run, [])
-            self.assertEqual(decision['source'], 'fallback')
-            self.assertIn('不冒充', decision['reason'])
-            self.assertIn(decision['stepId'], [step['id'] for step in eligible_steps(run['plan'], {})])
+            with self.assertRaises(ModelError):
+                engine.choose(run, [])
+            self.assertEqual(self.db.all('decision'), [], 'invalid model selection must never authorize a fallback tool')
 
     def test_history_is_partitioned_by_agent_site_network_and_scope_and_is_not_current_evidence(self):
         run = task()

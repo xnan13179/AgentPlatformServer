@@ -12,6 +12,9 @@ class Model:
     def __init__(self, *outputs):
         self.outputs = list(outputs)
     def respond(self, *_):
+        tools = _[1] if len(_) > 1 else []
+        if tools and tools[0]['name'] == 'submit_host_plan':
+            return call('submit_host_plan', fixtures.Assistant().plan({'mode': 'local'}, []))
         return self.outputs.pop(0)
 
 
