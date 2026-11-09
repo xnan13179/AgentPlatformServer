@@ -4,6 +4,8 @@
 
 Python 3.10+，当前服务仅使用标准库。任务与注册信息保存为私有 SQLite 数据库；接口使用带版本的 JSON 契约。中心不导入采集项目、不运行扫描工具。
 
+资产类型识别、逐资产问题检查和全网汇总已接入本轮代码，具体范围与尚未实现的能力见 [资产问题体检实施说明](docs/vulnerability-assessment-plan.md)。
+
 首次拉取请按 [全新环境安装与离线交付](docs/fresh-install.md) 准备三个项目。`python scripts/setup.py` 创建虚拟环境，`scripts/bootstrap.py` 生成自己的私有配置，不依赖开发机 `.local`。无密钥配置模板位于 `config/`。
 
 ## 获取代码与环境
@@ -165,3 +167,13 @@ tests/             合成采集点与真实回环传输测试
 真实联调可单独运行 `.venv/Scripts/python.exe scripts/smoke_center.py --agent-id <已登记Agent> --execute-diagnostic`，会调用已配置模型、让对应采集点执行主机信息命令并回传证据，由中心生成解读；不扫描网段。记录保留在 Git 忽略的 `.local/validation-center/`。
 
 对话使用有大小预算的结构化摘要，模型按资产或证据 ID 查询明细，完整采集记录保留在数据库中。不会截断 JSON 证据再发给模型。中转请求显式使用非流式 Responses，也兼容返回完整 `response.completed` 事件的中转站；超时、连接失败、HTTP 错误与格式错误分别提示。单次模型请求超时为 180 秒。
+
+## 按资产问题编排体检
+
+“问题”包括配置、证书、旧协议、信息暴露、访问控制与已支持的漏洞检测，不要求必须有 CVE。中心沿用现有观察 → 决策 → 工具执行 → 再规划流程；先取得资产/服务指纹，再由模型选择适用检查，最终依据实际结果分析影响与建议。
+
+服务计划增加可选 `targets`，每项包含已观测的 `target`、`port` 和 `templateIds`。`nuclei_checks` 必须明确选择端点和采集端上报的规则 ID；其他工具可用空 `targets` 表示全部适用服务。采集端再次校验端点，模型不能编造目标。工具选择、执行结果和失败原因仍保存在原任务，不新增独立调度服务。
+
+设备识别使用 `device_identity` 与 `nmap_smb_identity`；Nuclei 专项目录目前包含 Git 元数据、Web 目录索引、Spring 环境信息、PHP 诊断页四项项目规则。Nmap 专项检查输出按具体问题归一化；端口可达保留端口分析及待复核等级。未细分设备默认显示电脑主机，识别可信状态、无匹配、无权限和未覆盖均保留事实，不因任务完成而标为安全。
+
+本轮不接入 Greenbone/OpenVAS，也不引入 Docker 或新的 MCP。升级时更新三个项目并按 Agent README 重建 Nuclei SDK，然后重启已有部署。完整范围及未实现能力见 [资产问题体检方案](docs/vulnerability-assessment-plan.md)。

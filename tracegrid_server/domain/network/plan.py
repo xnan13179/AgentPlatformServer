@@ -1,5 +1,6 @@
 """Plan validation is independent of the model and tool process implementations."""
 import re
+from .selections import validate_selections
 SPECS = {
     'neighbor_inventory': ('资源发现', '邻居缓存资源清单'),
     'dns_cache': ('资源发现', '系统 DNS 资源线索'),
@@ -16,6 +17,9 @@ SPECS = {
     'neighbor_refresh': ('资源发现', '复核探测后的邻居缓存'),
     'response_verify': ('资源发现', '已发现资源线索的多协议补充复核'),
     'nmap_services': ('服务识别', 'Nmap 轻量服务识别'),
+    'nmap_smb_identity': ('服务识别', 'SMB 系统与计算机身份'),
+    'device_identity': ('服务识别', '设备属性与 Web 产品识别'),
+    'nuclei_checks': ('服务体检', 'Nuclei 资产问题专项检查'),
     'http_headers': ('服务体检', 'HTTP 响应头体检'),
     'tls_certificate': ('服务体检', 'TLS 证书与协议检查'),
     'ssh_banner': ('服务识别', 'SSH Banner 识别'),
@@ -41,8 +45,10 @@ def validate_plan(raw):
     seen, tools, normalized = set(), set(), []
     tcp_id = None
     for step in steps:
-        if not isinstance(step, dict) or set(step) != {'id', 'tool', 'dependsOn', 'reason'}:
+        if not isinstance(step, dict) or set(step) not in ({'id', 'tool', 'dependsOn', 'reason'}, {'id', 'tool', 'dependsOn', 'reason', 'targets'}):
             raise ValueError('计划步骤字段无效')
+        if 'targets' in step:
+            validate_selections(step['targets'])
         ident, tool, deps = step['id'], step['tool'], step['dependsOn']
         if not isinstance(ident, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', ident) or ident in seen:
             raise ValueError('步骤 ID 无效')
