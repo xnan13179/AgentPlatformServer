@@ -105,7 +105,7 @@ class AgentEngineTests(unittest.TestCase):
 
     def test_decision_model_receives_evidence_skills_and_a_constrained_action_schema(self):
         received = []
-        def respond(inputs, tools):
+        def respond(inputs, tools, **_extra):
             received.append((inputs, tools))
             return [{'type': 'function_call', 'name': 'choose_next_action',
                      'arguments': json.dumps({'stepId': tools[0]['parameters']['properties']['stepId']['enum'][0], 'reason': '补充响应观测'})}]
@@ -116,6 +116,37 @@ class AgentEngineTests(unittest.TestCase):
         self.assertEqual(context['task']['evidence'], [])
         self.assertEqual(context['skills'][0]['id'], 'network-discovery')
         self.assertIn(result['stepId'], received[0][1][0]['parameters']['properties']['stepId']['enum'])
+
+    def test_output_limit_continues_the_next_planned_step(self):
+        from tracegrid_server.domain.network.plan import SPECS
+        run = task()
+        for step in run['plan']['steps']:
+            if SPECS[step['tool']][0] == '资源发现':
+                run['stepResults'][step['id']] = {'status': 'partial'}
+        self.db.put('run', run)
+        def fail(*_args, **_kwargs):
+            raise ModelError('模型输出达到长度上限，尚未生成完整结论。', code='output_limit')
+        result = AgentEngine(self.db, SimpleNamespace(plan_checks=fail, decide=fail)).choose(run, [])
+        self.assertEqual(result['source'], 'baseline')
+        self.assertEqual(result['tool'], 'nmap_services')
+        self.assertIn('已排好的计划', result['reason'])
+
+    def test_invalid_replan_still_runs_the_remaining_review(self):
+        import os
+        run = task()
+        for step in run['plan']['steps']:
+            if step['tool'] != 'exposure_review':
+                run['stepResults'][step['id']] = {'status': 'partial'}
+        self.db.put('run', run)
+        def reject(*_args, **_kwargs):
+            raise ValueError('体检计划格式无效')
+        os.environ['TRACEGRID_BASELINE_WITHOUT_MODEL'] = '1'
+        try:
+            result = AgentEngine(self.db, SimpleNamespace(plan_checks=reject, decide=reject)).choose(run, [])
+        finally:
+            os.environ.pop('TRACEGRID_BASELINE_WITHOUT_MODEL', None)
+        self.assertEqual(result['source'], 'baseline')
+        self.assertEqual(result['tool'], 'exposure_review')
 
 
 if __name__ == '__main__':

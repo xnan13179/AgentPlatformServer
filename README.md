@@ -8,16 +8,39 @@ Python 3.10+，当前服务仅使用标准库。任务与注册信息保存为�
 
 首次拉取请按 [全新环境安装与离线交付](docs/fresh-install.md) 准备三个项目。`python scripts/setup.py` 创建虚拟环境，`scripts/bootstrap.py` 生成自己的私有配置，不依赖开发机 `.local`。无密钥配置模板位于 `config/`。
 
+本分支是 `feat/yunfan`。任务记录在本机 `.local/data/control.db`，网页关掉后再打开，只要这个库还在、中心进程重新拉起，已完成的扫描结果还能查看。`.local/` 里的模型密钥、通信令牌和数据库不要提交。
+
+## macOS 上和网页、采集端一起拉起
+
+三个仓库放在同级目录，都检出 `feat/yunfan`。需要 Python 3.10 以上。中心不运行 Nmap，Nmap 装在采集端那台机器上。
+
+```sh
+git clone --branch feat/yunfan https://github.com/xnan13179/AgentPlatformServer.git
+cd AgentPlatformServer
+python3 scripts/setup.py
+.venv/bin/python scripts/bootstrap.py --worker-profile ../AgentPlatformAgent/.local/worker.json
+```
+
+初始化时输入自己的模型密钥，也可以先用 `--no-model` 把中心和采集端配置生成出来。密钥写进 `.local/settings.json`。没有密钥、又要先把发现和体检跑起来时，启动命令加上：
+
+```sh
+TRACEGRID_BASELINE_WITHOUT_MODEL=1 .venv/bin/python -m tracegrid_server
+```
+
+这个变量只影响带上它的那一个进程。它让网络任务在模型未配置时使用仓库里的内置顺序，也让模型没有返回有效下一步时继续执行计划里已经排好的那一项。采集端必须用同一个变量启动，才会接受这种内置计划。配好密钥并且希望每一步都由模型决定时，启动中心和采集端都不要加这个变量。
+
+中心监听 `http://127.0.0.1:8766`。这个地址只给本机代理和采集端调用，不要用浏览器直接打开。接着按采集端 README 启动采集进程，再在网页仓库执行 `npm run dev:scan`，用 `http://127.0.0.1:5182` 打开任务页。
+
 ## 获取代码与环境
 
-当前可部署代码在 `featureLou` 分支。全新环境先准备 Git、Python 3.10+；中心不需要 Node.js、Go 或扫描器。Windows 本地联调时，把 Client、Server、Agent 三个仓库放在同级目录。
+Windows 与 Linux 服务部署沿用下面的步骤，克隆时使用本分支 `feat/yunfan`。全新环境先准备 Git、Python 3.10+；中心不需要 Node.js、Go 或扫描器。Windows 本地联调时，把 Client、Server、Agent 三个仓库放在同级目录。
 
 ```powershell
-git clone --branch featureLou https://github.com/xnan13179/AgentPlatformServer.git
+git clone --branch feat/yunfan https://github.com/xnan13179/AgentPlatformServer.git
 cd AgentPlatformServer
 ```
 
-以下本地命令均在 Server 根目录执行。已有代码时先切换到 `featureLou`，保留自己的私有配置。
+以下本地命令均在 Server 根目录执行。已有代码时先切换到 `feat/yunfan`，保留自己的私有配置。
 
 ## Windows 本地部署
 
@@ -27,7 +50,7 @@ python scripts/setup.py
 .\.venv\Scripts\python.exe -m tracegrid_server
 ```
 
-初始化时输入自己的中转 API Key；默认使用 `https://api.ovooo.cfd/v1`、Responses 协议和 `gpt-6.1-sol`。首次初始化可传 `--base-url https://你的中转地址/v1 --model 模型名称`，也可通过 `OPENAI_API_KEY` 提供密钥。使用 `--no-model` 可先完成部署，随后在客户端“设置 → 智能体模型”填写接口基础地址、模型名称、推理强度与 API Key，先检查当前配置的连接与工具调用，成功后再保存生效（验证 5 分钟内有效；编辑参数后需重新检查）。没有可用模型时，新任务停在规划阶段，不派发扫描。
+初始化时输入自己的中转 API Key；默认使用 `https://api.ovooo.cfd/v1`、Responses 协议和 `gpt-6.1-sol`。首次初始化可传 `--base-url https://你的中转地址/v1 --model 模型名称`，也可通过 `OPENAI_API_KEY` 提供密钥。使用 `--no-model` 可先完成部署，随后在客户端“设置 → 智能体模型”填写接口基础地址、模型名称、推理强度与 API Key，先检查当前配置的连接与工具调用，成功后再保存生效（验证 5 分钟内有效；编辑参数后需重新检查）。没有可用模型时，新任务停在规划阶段，不派发扫描。本分支若启动时设置了 `TRACEGRID_BASELINE_WITHOUT_MODEL=1`，网络任务改为按内置顺序执行，见上面的 macOS 拉起说明。
 
 脚本创建中心 `.local/settings.json`、客户端 `.local/client.json` 和同级 Agent `.local/worker.json`，通信令牌自动独立生成，不打印密钥。它们不上传 GitHub，由每个部署环境自行初始化。无需预先填写网段，范围由 Agent 上报的实际网卡和默认路由确定。本机从旧 Agent 迁移模型设置时可显式添加 `--import-agent-model`，原配置保留。
 
@@ -41,7 +64,7 @@ python scripts/setup.py --tools sdk
 
 客户端默认读取同级 Server 的 `.local/client.json`，启动 `npm run desktop`。新任务页只需检查连接、选择采集 Agent 与采集方式、选择默认 IP 或网段、填写检查需求；工具策略由后台安排。多选时，中心分别解析每个 Agent 的默认 IP/网段，生成可并行执行的独立任务。离线地点有历史网络信息时可排队等待，在线地点不受影响；从未上报网卡的 Agent 需先连接。“Agent 主机体检”始终检查所选采集点的部署主机。
 
-Agent 的 SDK 构建需要 Go；只用内置协议可改为 `--tools none`，完整扫描工具构建见 [Agent 部署说明](https://github.com/xnan13179/AgentPlatformAgent/blob/featureLou/README.md)。三个进程在独立终端启动，顺序为 Server → Agent → Client。模块启动写作 `-m tracegrid_server`，不要写成目录路径 `-m .\tracegrid_server\`。
+Agent 的 SDK 构建需要 Go；只用内置协议可改为 `--tools none`，完整扫描工具构建见 [Agent 部署说明](https://github.com/xnan13179/AgentPlatformAgent/blob/feat/yunfan/README.md)。三个进程在独立终端启动，顺序为 Server → Agent → Client。模块启动写作 `-m tracegrid_server`，不要写成目录路径 `-m .\tracegrid_server\`。
 
 ## Linux 服务部署
 
@@ -50,7 +73,7 @@ Agent 的 SDK 构建需要 Go；只用内置协议可改为 `--tools none`，完
 ```bash
 sudo apt-get update
 sudo apt-get install python3 python3-venv git nginx
-sudo git clone --branch featureLou https://github.com/xnan13179/AgentPlatformServer.git /opt/tracegrid-server
+sudo git clone --branch feat/yunfan https://github.com/xnan13179/AgentPlatformServer.git /opt/tracegrid-server
 sudo useradd --system --user-group --home-dir /opt/tracegrid-server --shell /usr/sbin/nologin tracegrid
 sudo chown -R tracegrid:tracegrid /opt/tracegrid-server
 cd /opt/tracegrid-server
@@ -99,7 +122,7 @@ sudo systemctl reload nginx
 - 短期状态：任务目标、计划、步骤结果、证据和决策记录。中心重启后继续读取保存的检查点。
 - 长期记忆：SQLite 中按 Agent、地点、网络及任务范围隔离的执行摘要，最近三条供决策参考。只记工具覆盖与结果状态，不把历史结果当作本次证据；当前没有向量检索。
 - 内置能力组合：资源发现、服务识别与体检、风险复核，映射到独立工具操作；主机模式由模型选择 Windows/Linux 的单项检查，每次决策只授权一项工具。
-- 模型缺失、接口失败或返回非法动作时暂停，保留证据，不使用固定扫描回退。修复设置后点击继续，从规划、下一步决策或结果分析的阻塞位置恢复。
+- 模型缺失、接口失败或返回非法动作时暂停，保留证据。默认不使用固定扫描回退。本分支在 `TRACEGRID_BASELINE_WITHOUT_MODEL=1` 下，网络任务会改走已经排好的内置计划。修复设置后点击继续，从规划、下一步决策或结果分析的阻塞位置恢复。
 - 最终 AI 总结遇到超时、连接中断、限流或临时服务故障时最多自动重试两次，仅重新分析已有证据，不重新扫描。无效密钥、无效响应、输出长度上限等问题会保留具体错误并显示“AI 总结待重试”。只读证据查询最多进行四轮，随后单独生成总结，避免查询完证据却没有文字结论。
 - 工具不支持、不适用或超时时记录原因；后续步骤仍由 AI 决定。未知与跳过不算通过。
 

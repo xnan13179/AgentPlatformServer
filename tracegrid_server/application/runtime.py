@@ -1,5 +1,6 @@
 """Control plane only: no scanners, local host collectors or privileged subprocesses."""
 import copy
+import os
 import secrets
 import threading
 import uuid
@@ -7,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from ..domain.agents import allowed, identifier, online
 from ..domain.scope import validate_request
-from ..domain.network.plan import validate_plan
+from ..domain.network.plan import default_plan, validate_plan
 from ..model.responses import ModelError
 from ..domain.host_plan import validate_host_plan
 from ..domain.snapshots import accept_snapshot, client_snapshot
@@ -181,8 +182,13 @@ class Runtime:
             plan = validator(self.assistant.plan(run['request'], agent.get('hostTools' if host else 'networkTools', [])))
             source, reason = 'model', ''
         except Exception as error:
-            self._model_blocked(ident, 'planning', 'AI 任务规划未完成；未派发扫描工具。请检查模型配置与连接后点击继续。', error)
-            return
+            # This machine has no model key. The built-in order still runs the same discovery tools, including ICMP, UDP and ARP.
+            if os.environ.get('TRACEGRID_BASELINE_WITHOUT_MODEL') == '1' and isinstance(error, ModelError) and error.code == 'unconfigured' and not host:
+                plan = default_plan(agent.get('networkTools', []))
+                source, reason = 'baseline', '尚未配置模型，按内置顺序执行发现和体检'
+            else:
+                self._model_blocked(ident, 'planning', 'AI 任务规划未完成；未派发扫描工具。请检查模型配置与连接后点击继续。', error)
+                return
         def save(value):
             value['plan'] = {**plan, 'source': source, 'fallbackReason': reason}
             value['stepResults'] = {}

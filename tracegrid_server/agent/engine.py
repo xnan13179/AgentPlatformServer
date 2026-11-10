@@ -1,6 +1,7 @@
-"""Observe -> decide -> dispatch. A missing model never authorizes a tool."""
+"""Observe -> decide -> dispatch. A missing model never authorizes a tool unless this process is explicitly started with TRACEGRID_BASELINE_WITHOUT_MODEL=1."""
 import hashlib
 import json
+import os
 import threading
 from .memory import EpisodeMemory
 from .policy import eligible_steps
@@ -8,6 +9,25 @@ from .skills import available_skills
 from ..application.operations import now
 from ..model.responses import ModelError
 from ..domain.network.plan import validate_plan, SPECS
+
+
+def _unconfigured(error):
+    return _model_code(error) == 'unconfigured'
+
+
+def _model_code(error):
+    current = error
+    for _ in range(8):
+        if isinstance(current, ModelError):
+            return current.code
+        current = current.__cause__
+        if current is None:
+            return ''
+    return ''
+
+
+# A length cap or a dropped model reply must not freeze a plan that already names the next tool.
+_CONTINUABLE = {'output_limit', 'timeout', 'incomplete', 'http', 'connection', 'interrupted'}
 
 
 class AgentEngine:
@@ -54,11 +74,22 @@ class AgentEngine:
                               'dependsOn': [step['id'] for step in checks['steps']]}
                     plan = validate_plan({'summary': checks['summary'], 'steps': kept + checks['steps'] + [review]})
                 except Exception as error:
-                    raise ModelError('发现结果后的体检规划未完成；未启动后续检查，请恢复模型后继续。') from error
-                def save_plan(value):
-                    value.update(plan={**plan, 'source': 'model'}, inspectionPlanned=True, inspectionBasis=observation_basis, total=len(plan['steps']))
-                    value['revision'] = value.get('revision', 0) + 1
-                run = self.db.change('run', run['id'], save_plan)
+                    pending = [step for step in run['plan']['steps']
+                               if run.get('stepResults', {}).get(step['id'], {}).get('status') not in ('completed', 'partial', 'skipped')]
+                    # A bad replanning reply must not block a step the current plan already lists.
+                    baseline = os.environ.get('TRACEGRID_BASELINE_WITHOUT_MODEL') == '1'
+                    if (baseline and (_unconfigured(error) or pending)) or (pending and _model_code(error) in _CONTINUABLE):
+                        def keep_plan(value):
+                            value.update(inspectionPlanned=True, inspectionBasis=observation_basis)
+                            value['revision'] = value.get('revision', 0) + 1
+                        run = self.db.change('run', run['id'], keep_plan)
+                    else:
+                        raise ModelError('发现结果后的体检规划未完成；未启动后续检查，请恢复模型后继续。') from error
+                else:
+                    def save_plan(value):
+                        value.update(plan={**plan, 'source': 'model'}, inspectionPlanned=True, inspectionBasis=observation_basis, total=len(plan['steps']))
+                        value['revision'] = value.get('revision', 0) + 1
+                    run = self.db.change('run', run['id'], save_plan)
         candidates = eligible_steps(run['plan'], run.get('stepResults', {}))
         if not candidates:
             pending = [step for step in run['plan']['steps'] if run.get('stepResults', {}).get(step['id'], {}).get('status') not in ('completed', 'partial', 'skipped')]
@@ -73,11 +104,12 @@ class AgentEngine:
         with lock:
             try:
                 saved = self.db.get('decision', ident)['decision']
-                if saved.get('source') == 'model':
+                if saved.get('source') in ('model', 'baseline'):
                     return {**saved, 'plan': run['plan']}
             except KeyError:
                 pass
             history = self.memory.recall(run)
+            source = 'model'
             try:
                 value = self.assistant.decide(run, candidates, capabilities, history, available_skills(capabilities))
                 if not isinstance(value, dict) or set(value) != {'stepId', 'reason'}:
@@ -87,9 +119,14 @@ class AgentEngine:
                     raise ValueError('缺少执行依据')
                 reason = value['reason'][:600]
             except Exception as error:
-                raise ModelError('AI 动作决策未完成或返回无效；未执行下一项工具，请恢复模型后继续。') from error
+                baseline = os.environ.get('TRACEGRID_BASELINE_WITHOUT_MODEL') == '1'
+                if not ((baseline and (_unconfigured(error) or isinstance(error, (ValueError, ModelError)))) or _model_code(error) in _CONTINUABLE):
+                    raise ModelError('AI 动作决策未完成或返回无效；未执行下一项工具，请恢复模型后继续。') from error
+                selected = candidates[0]
+                reason = '尚未配置模型，按内置计划顺序执行' if _unconfigured(error) else '模型这次没有给出完整选择，按已排好的计划继续下一项'
+                source = 'baseline'
             result = {'done': False, 'stepId': selected['id'], 'tool': selected['tool'], 'reason': reason,
-                      'source': 'model', 'checkpoint': checkpoint, 'observedEvidence': len(run['evidence']),
+                      'source': source, 'checkpoint': checkpoint, 'observedEvidence': len(run['evidence']),
                       'memoryReferences': [item['id'] for item in history], 'at': now()}
             self.db.put('decision', {'id': ident, 'runId': run['id'], 'decision': result})
             return {**result, 'plan': run['plan']}

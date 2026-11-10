@@ -17,7 +17,7 @@ def choose_next(model, run, candidates, capabilities, memory, skills):
         'reason 仅给简短的执行依据，例如已发现 SSH 响应所以接下来读取协议声明，不输出内部推理过程。'},
         {'role': 'user', 'content': json.dumps({'goal': run['request'].get('note', ''),
             'task': task_snapshot(run), 'readyActions': candidates, 'capabilities': capabilities,
-            'skills': skills, 'pastEpisodes': memory}, ensure_ascii=False)[:240000]}], [tool])
+            'skills': skills, 'pastEpisodes': memory}, ensure_ascii=False)[:240000]}], [tool], reasoning='low', max_output_tokens=16384)
     calls = [item for item in output if item.get('type') == 'function_call']
     if len(calls) != 1 or calls[0].get('name') != tool['name']:
         raise ValueError('未返回唯一智能体动作')
