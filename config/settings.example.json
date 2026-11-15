@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "host": "127.0.0.1",
+  "port": 8766,
+  "token": "REPLACE_WITH_RANDOM_OPERATOR_TOKEN",
+  "model": {
+    "baseUrl": "https://api.ovooo.cfd/v1",
+    "name": "gpt-6.1-sol",
+    "reasoning": "high",
+    "apiKey": "",
+    "store": false
+  },
+  "agents": {
+    "office-a": {
+      "siteId": "office-a",
+      "networkId": "office-lan",
+      "name": "Agent",
+      "enabled": true,
+      "token": "REPLACE_WITH_DIFFERENT_RANDOM_AGENT_TOKEN"
+    }
+  }
+}

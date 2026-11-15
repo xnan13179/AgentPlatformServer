@@ -1,0 +1,15 @@
+# Replace hostname/certificate paths. Keep the Python service on loopback.
+server {
+    listen 443 ssl;
+    server_name tracegrid.example.com;
+    ssl_certificate /etc/tracegrid/tls/fullchain.pem;
+    ssl_certificate_key /etc/tracegrid/tls/privkey.pem;
+    client_max_body_size 32m;
+    location / {
+        proxy_pass http://127.0.0.1:8766;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 420s;
+        proxy_send_timeout 60s;
+    }
+}

@@ -1,0 +1,20 @@
+[Unit]
+Description=TraceGrid control center
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tracegrid
+Group=tracegrid
+WorkingDirectory=/opt/tracegrid-server
+ExecStart=/opt/tracegrid-server/.venv/bin/python -m tracegrid_server
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/tracegrid-server/.local
+
+[Install]
+WantedBy=multi-user.target

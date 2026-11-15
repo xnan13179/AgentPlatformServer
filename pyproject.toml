@@ -1,0 +1,6 @@
+[project]
+name = "tracegrid-server"
+version = "0.1.0"
+description = "TraceGrid control center: agent registry, orchestration and evidence analysis"
+requires-python = ">=3.10"
+dependencies = []
