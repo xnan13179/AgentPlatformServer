@@ -84,7 +84,9 @@ class CenterTests(unittest.TestCase):
                                   self.root / ident / 'data', interval=.01)
         runtime = WorkerRuntime(RunStore(settings.data_dir), NoModel(),
             inventory=inventory or (lambda _: {'hostname': 'fixture-' + ident, 'os': 'fixture', 'addresses': ['127.0.0.1'], 'notes': []}),
-            health=health or (lambda *_: []))
+            health=health or (lambda *_: []),
+            network_tools=SimpleNamespace(capabilities=lambda: [], execute=lambda *_: {
+                'available': False, 'status': 'skipped', 'reason': 'synthetic unavailable', 'hosts': []}))
         collector = Collector(settings, runtime=runtime, describe=lambda: {
             'version': 'fixture', 'agentLoopVersion': 2, 'network': {'available': True, 'interfaces': [{'cidr': '192.168.50.0/24', 'defaultRoute': True, 'scanAllowed': True}]},
             'networkTools': [], 'hostTools': [{'id': name, 'available': True} for name in ('local_inventory', 'host_review')], 'execution': {'elevated': False}})

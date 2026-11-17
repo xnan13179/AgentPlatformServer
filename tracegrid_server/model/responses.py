@@ -15,13 +15,13 @@ class ResponsesModel:
         self.settings = settings
         self.opener = urllib.request.build_opener(NoRedirect)
 
-    def respond(self, inputs, tools):
+    def respond(self, inputs, tools, *, reasoning='', max_output_tokens=8192):
         settings = self.settings  # A concurrent UI save applies to the next complete request.
         if not settings.api_key:
             raise ModelError("尚未配置模型密钥；智能体任务不会自动执行工具，请在设置中配置后继续。", code='unconfigured')
         payload = {"model": settings.model, "input": inputs, "tools": tools,
-                   "reasoning": {"effort": settings.reasoning}, "store": False,
-                   "max_output_tokens": 8192, "parallel_tool_calls": False,
+                   "reasoning": {"effort": reasoning or settings.reasoning}, "store": False,
+                   "max_output_tokens": max_output_tokens, "parallel_tool_calls": False,
                    "include": ["reasoning.encrypted_content"], "stream": False}
         request = urllib.request.Request(settings.base_url + "/responses",
                     data=json.dumps(payload).encode("utf-8"), method="POST",
