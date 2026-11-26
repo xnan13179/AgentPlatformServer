@@ -89,6 +89,8 @@ def make_server(settings, runtime):
                     ident = parts[2]
                     if self.command == 'GET' and len(parts) == 3:
                         return self.reply(200, client_snapshot(runtime.get(ident)))
+                    if self.command == 'DELETE' and len(parts) == 3:
+                        return self.reply(200, runtime.remove(ident))
                     if self.command == 'POST' and parts[3:] == ['commands']:
                         return self.reply(200, client_snapshot(runtime.command(ident, body.get('action'))))
                     if self.command == 'POST' and parts[3:] == ['chat']:
@@ -111,6 +113,7 @@ def make_server(settings, runtime):
 
         do_GET = dispatch
         do_POST = dispatch
+        do_DELETE = dispatch
 
     server = ThreadingHTTPServer((settings.host, settings.port), Handler)
     server.daemon_threads = True

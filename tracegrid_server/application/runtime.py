@@ -79,6 +79,11 @@ class Runtime:
     def get(self, ident):
         return self.db.get('run', ident)
 
+    def remove(self, ident):
+        with self.lock:
+            self.db.delete_run(ident)
+        return {'id': ident, 'deleted': True}
+
     def update(self, ident, change):
         def mutate(value):
             change(value)
@@ -237,7 +242,9 @@ class Runtime:
         return {'protocolVersion': 1, **{key: copy.deepcopy(run.get(key)) for key in ('id', 'agentId', 'siteId', 'networkId', 'leaseToken', 'executionRequest', 'plan', 'desiredStatus', 'commandVersion', 'agentLoop')}}
 
     def decide(self, agent_id, ident, body):
-        self.report(agent_id, ident, body)  # Authenticate lease and retain new evidence before deciding.
+        reply = self.report(agent_id, ident, body)  # Authenticate lease and retain new evidence before deciding.
+        if reply.get('deleted'):
+            return {'deferred': True}
         run = self.get(ident)
         if not run.get('agentLoop') or run['dispatchState'] != 'leased':
             raise ValueError('此任务未启用逐步智能体编排')
@@ -265,7 +272,17 @@ class Runtime:
 
     def report(self, agent_id, ident, body):
         with self.lock:
-            run = self.get(ident)
+            try:
+                run = self.get(ident)
+            except KeyError:
+                deleted = self.db.get('run-deletion', ident)
+                if (deleted.get('agentId') != agent_id or not deleted.get('leaseToken')
+                        or not isinstance(body.get('leaseToken'), str)
+                        or not secrets.compare_digest(body['leaseToken'], deleted['leaseToken'])):
+                    raise PermissionError('采集租约无效')
+                snapshot = body.get('snapshot') or {}
+                return {'deleted': True, 'ackRevision': snapshot.get('revision', 0),
+                        'desiredStatus': 'cancelled', 'commandVersion': deleted['commandVersion']}
             if run['agentId'] != agent_id or not isinstance(body.get('leaseToken'), str) or not secrets.compare_digest(body['leaseToken'], run.get('leaseToken', '')):
                 raise PermissionError('采集租约无效')
             snapshot = body.get('snapshot')
