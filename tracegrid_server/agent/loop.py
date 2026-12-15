@@ -49,14 +49,27 @@ def choose_action(engine, run, capabilities):
             tool = remaining[0]
             label = SPECS[tool][1] if tool in SPECS else tool_labels.get(tool, tool)
             step = {'id': 'a' + str(len(steps) + 1), 'tool': tool, 'dependsOn': [], 'reason': f'用户指定执行：{label}'}
-            plan = validate_action_plan({'summary': run['request'].get('note', '') or '按用户自选功能依次执行',
-                                         'steps': steps + [step]}, run['request']['mode'],
-                                        allow_credentials=bool(run['request'].get('credentialAudit')))
-            result = {'action': 'execute', 'done': False, 'stepId': step['id'], 'tool': tool, 'source': 'user',
-                      'checkpoint': checkpoint, 'steeringVersion': run.get('steeringVersion', 0),
-                      'observedEvidence': len(run.get('evidence', [])), 'at': now(),
-                      'reason': step['reason'], 'taskPlan': task_plan, 'subgoal': f'执行自选功能：{label}',
-                      'plan': {**plan, 'source': 'user'}}
+            allowed_credentials = bool(run['request'].get('credentialAudit'))
+            if tool == 'credential_audit' and not allowed_credentials:
+                # The user picked a tool that is no longer authorized on this task (policy change
+                # or a stale selection). Skip it with an explicit record instead of failing forever.
+                result = {'action': 'execute', 'done': False, 'stepId': step['id'], 'tool': tool, 'source': 'user',
+                          'checkpoint': checkpoint, 'steeringVersion': run.get('steeringVersion', 0),
+                          'observedEvidence': len(run.get('evidence', [])), 'at': now(),
+                          'reason': '默认口令验证未获本任务授权：已跳过该项并记录原因，其余自选功能继续',
+                          'taskPlan': task_plan, 'subgoal': f'跳过未授权自选项：{label}',
+                          'plan': {'summary': run['request'].get('note', '') or '按用户自选功能依次执行',
+                                   'steps': steps + [{**step, 'reason': '用户自选项未授权，采集端将跳过并记录'}],
+                                   'source': 'user'}}
+            else:
+                plan = validate_action_plan({'summary': run['request'].get('note', '') or '按用户自选功能依次执行',
+                                             'steps': steps + [step]}, run['request']['mode'],
+                                            allow_credentials=allowed_credentials)
+                result = {'action': 'execute', 'done': False, 'stepId': step['id'], 'tool': tool, 'source': 'user',
+                          'checkpoint': checkpoint, 'steeringVersion': run.get('steeringVersion', 0),
+                          'observedEvidence': len(run.get('evidence', [])), 'at': now(),
+                          'reason': step['reason'], 'taskPlan': task_plan, 'subgoal': f'执行自选功能：{label}',
+                          'plan': {**plan, 'source': 'user'}}
         def persist_manual(value):
             if value['desiredStatus'] != 'running' or value.get('steeringVersion', 0) != run.get('steeringVersion', 0):
                 return
