@@ -1,7 +1,7 @@
 """Small, valid JSON views for conversation; raw evidence stays in task storage."""
 import json
 from collections import Counter
-from .task_snapshot import asset_views, evidence_selection
+from .task_snapshot import asset_views, assessment_views, evidence_selection
 
 
 def encode_view(value, budget=24000):
@@ -29,18 +29,22 @@ def chat_snapshot(run):
     operations, evidence = run.get('operations', []), run.get('evidence', [])
     assets = asset_views(operations)
     coverage, _ = evidence_selection(evidence)
+    assessments = assessment_views(operations)
     return {'scope': run['request']['scope'], 'status': run['status'], 'summary': run.get('summary', ''),
+            'issueEvidence': [{'asset': item.get('asset', item.get('nodeId')), 'ip': item.get('ip'), 'findings': item['findings']}
+                                for item in assessments if item.get('findings')],
             'siteId': run.get('siteId'), 'agentId': run.get('agentId'),
             'assetCounts': dict(Counter(asset.get('observationState', 'unknown') for asset in assets
                                       if asset.get('type') != '采集器' and asset.get('ip') != 'Agent' and not asset.get('external') and asset.get('id') != 'agent-observer')),
-            'assets': [{key: asset.get(key) for key in ('id', 'name', 'ip', 'type', 'observationState', 'observationMethods')}
+            'assetCategories': dict(Counter((asset.get('identity') or {}).get('category') or asset.get('groupKey') or asset.get('type', '主机')
+                                           for asset in assets if asset.get('observationState') == 'responded' and asset.get('id') != 'agent-observer')),
+            'assets': [{key: asset.get(key) for key in ('id', 'name', 'ip', 'type', 'groupKey', 'observationState', 'observationMethods')}
                        for asset in assets],
             'discoveryCoverage': coverage, 'evidenceCount': len(evidence), 'operationCount': len(operations),
             'evidenceIndex': [{key: item.get(key) for key in ('id', 'method', 'observedAt')} for item in evidence],
             'stepResults': [{ 'stepId': key, **{k: v for k, v in item.items() if k in ('status', 'summary', 'reason', 'error')}}
                             for key, item in run.get('stepResults', {}).items()],
-            'healthCounts': dict(Counter(check.get('status', 'unknown') for op in operations
-                                       for check in op.get('assessment', {}).get('checks', []))),
+            'healthCounts': dict(Counter(check.get('status', 'unknown') for item in assessments for check in item.get('checks', []))),
             'relatedTasks': [chat_snapshot(child) for child in run.get('relatedTasks', [])],
             'viewNote': '这是摘要，省略明细不表示没有执行；按资产 ID 或证据 ID 查询原始记录。未确认线索不等于在线资源。'}
 

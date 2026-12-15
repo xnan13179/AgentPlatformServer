@@ -32,7 +32,7 @@ def select_units(units, selections, tool):
         unit = indexed.get((item['target'], item['port']))
         if unit is None:
             raise ValueError('AI 选择的端点没有适用的已观测服务')
-        if tool != 'nuclei_checks' and item['templateIds']:
+        if tool not in ('nuclei_checks', 'app_exposure_audit') and item['templateIds']:
             raise ValueError('此工具不接受模板参数')
         chosen.append({**unit, 'ports': [item['port']], 'templateIds': item['templateIds']})
     return chosen

@@ -29,9 +29,26 @@ class Database:
 
     def put(self, kind, value):
         with self.lock, self.connection:
+            if kind in ('decision', 'episode'):
+                run_id = value['runId'] if kind == 'decision' else value['id']
+                if self.connection.execute("SELECT 1 FROM documents WHERE kind='run-deletion' AND id=?", (run_id,)).fetchone():
+                    raise KeyError('任务已删除')
             self.connection.execute('INSERT INTO documents(kind,id,body) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body',
                                     (kind, value['id'], json.dumps(value, ensure_ascii=False)))
         return copy.deepcopy(value)
+
+    def delete_run(self, ident):
+        with self.lock, self.connection:
+            row = self.connection.execute("SELECT body FROM documents WHERE kind='run' AND id=?", (ident,)).fetchone()
+            if row:
+                run = json.loads(row[0])
+                # Retain only delivery identity, so an offline worker can stop and cannot restore deleted evidence.
+                marker = {'id': ident, 'agentId': run.get('agentId'), 'leaseToken': run.get('leaseToken'),
+                          'commandVersion': run.get('commandVersion', 0) + 1}
+                self.connection.execute("INSERT OR REPLACE INTO documents(kind,id,body) VALUES('run-deletion',?,?)",
+                                        (ident, json.dumps(marker)))
+            self.connection.execute("DELETE FROM documents WHERE (kind IN ('run','episode') AND id=?) "
+                                    "OR (kind='decision' AND json_extract(body,'$.runId')=?)", (ident, ident))
 
     def change(self, kind, ident, callback):
         with self.lock:

@@ -15,13 +15,13 @@ class ResponsesModel:
         self.settings = settings
         self.opener = urllib.request.build_opener(NoRedirect)
 
-    def respond(self, inputs, tools):
+    def respond(self, inputs, tools, *, reasoning='', max_output_tokens=8192):
         settings = self.settings  # A concurrent UI save applies to the next complete request.
         if not settings.api_key:
             raise ModelError("尚未配置模型密钥；智能体任务不会自动执行工具，请在设置中配置后继续。", code='unconfigured')
         payload = {"model": settings.model, "input": inputs, "tools": tools,
-                   "reasoning": {"effort": settings.reasoning}, "store": False,
-                   "max_output_tokens": 8192, "parallel_tool_calls": False,
+                   "reasoning": {"effort": reasoning or settings.reasoning}, "store": False,
+                   "max_output_tokens": max_output_tokens, "parallel_tool_calls": False,
                    "include": ["reasoning.encrypted_content"], "stream": False}
         request = urllib.request.Request(settings.base_url + "/responses",
                     data=json.dumps(payload).encode("utf-8"), method="POST",
@@ -61,7 +61,7 @@ class ResponsesModel:
             return data["output"]
         except urllib.error.HTTPError as error:
             raise ModelError(f"模型中转站返回 HTTP {error.code}，请检查额度、模型权限和接口配置", code='http',
-                             status_code=error.code, retryable=error.code in (408, 429, 500, 502, 503, 504)) from None
+                             status_code=error.code, retryable=error.code in (408, 429) or 500 <= error.code <= 599) from None
         except (TimeoutError, socket.timeout):
             raise ModelError('模型响应超时，请稍后重试或在设置中检查模型连接；已有采集结果保留。', code='timeout', retryable=True) from None
         except urllib.error.URLError as error:

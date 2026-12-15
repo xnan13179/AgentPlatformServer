@@ -105,7 +105,7 @@ class AgentEngineTests(unittest.TestCase):
 
     def test_decision_model_receives_evidence_skills_and_a_constrained_action_schema(self):
         received = []
-        def respond(inputs, tools):
+        def respond(inputs, tools, **_extra):
             received.append((inputs, tools))
             return [{'type': 'function_call', 'name': 'choose_next_action',
                      'arguments': json.dumps({'stepId': tools[0]['parameters']['properties']['stepId']['enum'][0], 'reason': '补充响应观测'})}]

@@ -34,5 +34,8 @@ def failure_detail(error):
     result = {'code': code, 'message': MESSAGES[code], 'retryable': bool(typed and typed.retryable),
               'errorType': type(current).__name__}
     if typed and type(typed.status_code) is int:
-        result.update(httpStatus=typed.status_code, message=f'模型接口返回 HTTP {typed.status_code}，请检查额度、权限与服务状态。')
+        message = (f'模型中转站暂时异常（HTTP {typed.status_code}）。' if 500 <= typed.status_code <= 599
+                   else f'模型接口请求受限（HTTP {typed.status_code}）。' if typed.status_code in (408, 429)
+                   else f'模型接口返回 HTTP {typed.status_code}，请检查额度、权限与服务状态。')
+        result.update(httpStatus=typed.status_code, message=message)
     return result

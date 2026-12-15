@@ -20,7 +20,12 @@ def analyze_run(runtime, ident):
             status = run.get('collectionStatus', 'partial')
             try:
                 answer = runtime.assistant.answer({**client_snapshot(run), 'status': status, 'collectionComplete': True},
-                                                 '总结本次采集与体检，引用证据，说明站点、检查缺口和下一步建议。')
+                    '给出清晰的本次检查结论：先用一两句说明实际发现的资产与主要问题。'
+                    '按资产列出具体问题、实际检测请求或协议（包含深度服务/组件指纹、前端 JS 敏感特征、16 协议认证姿态、应用控制台暴露核查与 Web 姿态检查结果）、返回的关键事实、影响、严重程度和证据引用；区分确认的配置现象、检测候选和仍需复核的业务影响。'
+                    '优先复用 findings.remediation 中可执行的修复步骤、修复后验证方法及官方参考，不虚构主机平台或精确命令。'
+                    '保留有意义的端口暴露问题，但不要把开放端口当作漏洞。'
+                    '简要列出未完成的必要检查及原因；没有发现具体问题就直说，不用笼统措辞替代结论。'
+                    '只依据本次记录，未经检查的资产或项目不评价为安全。')
             except Exception as error:
                 detail = {**failure_detail(error), 'at': now(), 'attempt': attempt}
                 def record(value):
