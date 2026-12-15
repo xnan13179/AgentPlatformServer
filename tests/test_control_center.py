@@ -16,6 +16,7 @@ from tracegrid_server.application.runtime import Runtime
 from tracegrid_server.config import Settings
 from tracegrid_server.domain.network.plan import default_plan
 from tracegrid_server.domain.host_plan import validate_host_plan
+from tracegrid_server.domain.scope import DEFAULT_TCP_PORTS
 from tracegrid_server.domain.snapshots import client_snapshot
 from tracegrid_server.storage.database import Database
 from tracegrid_server.transport.http import make_server
@@ -56,7 +57,8 @@ class CenterTests(unittest.TestCase):
                           'allowedScopes': ['192.168.50.0/24']}
                     for key in ('a', 'b')})
         self.database = Database(self.root / 'control.db')
-        self.runtime = Runtime(self.settings, self.database, Assistant())
+        # Keep coverage of recoverable v2 assignments; new production Runtime defaults to v3.
+        self.runtime = Runtime(self.settings, self.database, Assistant(), agent_loop_version=2)
         self.server = make_server(self.settings, self.runtime)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -286,7 +288,7 @@ class CenterTests(unittest.TestCase):
             self.database.change('agent', ident, lambda value, address=address: value['network']['interfaces'][0].update(ip=address))
         runs = self.create(mode='network', approved=True, useAgentAddress=True)
         self.assertEqual({run['request']['scope'] for run in runs}, {'192.168.50.12/32', '192.168.50.35/32'})
-        self.assertTrue(all(len(run['request']['ports']) == 32 and len(run['request']['udpPorts']) == 4 for run in runs))
+        self.assertTrue(all(run['request']['ports'] == DEFAULT_TCP_PORTS and len(run['request']['udpPorts']) == 4 for run in runs))
         with self.assertRaisesRegex(ValueError, '不能同时选择'):
             self.create(mode='network', approved=True, useAgentNetwork=True, useAgentAddress=True)
 

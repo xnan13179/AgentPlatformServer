@@ -4,7 +4,6 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from ..domain.agents import authenticate
-from ..domain.snapshots import client_snapshot
 from ..domain.errors import RequestError
 from ..application.model_settings import public_model, update_model, test_model
 from ..model.responses import ModelError
@@ -56,7 +55,7 @@ def make_server(settings, runtime):
                     if self.command == 'POST' and path == '/v1/agent/heartbeat':
                         return self.reply(200, runtime.register(agent_id, body))
                     if self.command == 'POST' and path == '/v1/agent/claim':
-                        return self.reply(200, {'assignment': runtime.claim(agent_id)})
+                        return self.reply(200, {'assignment': runtime.claim(agent_id, body.get('knownRunIds'))})
                     parts = path.strip('/').split('/')
                     if self.command == 'POST' and len(parts) == 5 and parts[:3] == ['v1', 'agent', 'runs'] and parts[4] == 'report':
                         return self.reply(200, runtime.report(agent_id, parts[3], body))
@@ -67,8 +66,8 @@ def make_server(settings, runtime):
                     primary = next((agent for agent in agents if agent['online']), agents[0] if agents else {})
                     return self.reply(200, {'schemaVersion': 1, 'name': 'TraceGrid 控制中心', 'version': '0.1.0',
                         'model': runtime.settings.model, 'modelConfigured': bool(runtime.settings.api_key), 'agents': agents,
-                        'network': primary.get('network'), 'networkTools': primary.get('networkTools', []),
-                        'capabilities': ['multi-agent', 'site-scoped-evidence', 'central-ai', 'chat-task-orchestration', 'evidence-decision-loop', 'site-scoped-memory']})
+                        'network': primary.get('network'), 'networkTools': primary.get('networkTools', []), 'hostTools': primary.get('hostTools', []),
+                        'capabilities': ['multi-agent', 'site-scoped-evidence', 'central-ai', 'chat-task-orchestration', 'evidence-decision-loop', 'site-scoped-memory', 'autonomous-agent-v3', 'native-deep-assessment']})
                 if path == '/v1/settings/model':
                     if self.command == 'GET':
                         return self.reply(200, public_model(runtime.settings))
@@ -80,21 +79,23 @@ def make_server(settings, runtime):
                 if self.command == 'GET' and path == '/v1/agents':
                     return self.reply(200, {'agents': runtime.agents()})
                 if self.command == 'GET' and path == '/v1/runs':
-                    return self.reply(200, {'runs': [client_snapshot(run) for run in runtime.db.all('run')]})
+                    return self.reply(200, {'runs': runtime.client_runs()})
                 if self.command == 'POST' and path == '/v1/runs':
-                    runs = [client_snapshot(run) for run in runtime.create(body)]
+                    runs = [runtime.client_run(run) for run in runtime.create(body)]
                     return self.reply(200, {**runs[0], 'relatedRuns': runs[1:]})
                 parts = path.strip('/').split('/')
                 if len(parts) >= 3 and parts[:2] == ['v1', 'runs']:
                     ident = parts[2]
                     if self.command == 'GET' and len(parts) == 3:
-                        return self.reply(200, client_snapshot(runtime.get(ident)))
+                        return self.reply(200, runtime.client_run(ident))
                     if self.command == 'DELETE' and len(parts) == 3:
                         return self.reply(200, runtime.remove(ident))
                     if self.command == 'POST' and parts[3:] == ['commands']:
-                        return self.reply(200, client_snapshot(runtime.command(ident, body.get('action'))))
+                        return self.reply(200, runtime.client_run(runtime.command(ident, body.get('action'))))
                     if self.command == 'POST' and parts[3:] == ['chat']:
                         return self.reply(200, runtime.chat_turn(ident, body.get('question'), body.get('context', '')))
+                    if self.command == 'POST' and parts[3:] == ['input']:
+                        return self.reply(200, runtime.client_run(runtime.input(ident, body.get('interactionId'), body.get('answer'))))
                 return self.reply(404, {'error': '接口不存在'})
             except ConnectionError:
                 self.close_connection = True

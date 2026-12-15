@@ -29,6 +29,9 @@ class AgentEngine:
             return self._choose(run, capabilities)
 
     def _choose(self, run, capabilities):
+        if run.get('agentLoopVersion', 0) >= 3:
+            from .loop import choose_action
+            return choose_action(self, run, capabilities)
         if all(run.get('stepResults', {}).get(step['id'], {}).get('status') in ('completed', 'partial', 'skipped') for step in run['plan']['steps']):
             return {'done': True}
         observation_basis = [step['id'] for step in run['plan']['steps'] if step['tool'] != 'exposure_review'

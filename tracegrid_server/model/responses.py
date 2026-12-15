@@ -61,7 +61,7 @@ class ResponsesModel:
             return data["output"]
         except urllib.error.HTTPError as error:
             raise ModelError(f"模型中转站返回 HTTP {error.code}，请检查额度、模型权限和接口配置", code='http',
-                             status_code=error.code, retryable=error.code in (408, 429, 500, 502, 503, 504)) from None
+                             status_code=error.code, retryable=error.code in (408, 429) or 500 <= error.code <= 599) from None
         except (TimeoutError, socket.timeout):
             raise ModelError('模型响应超时，请稍后重试或在设置中检查模型连接；已有采集结果保留。', code='timeout', retryable=True) from None
         except urllib.error.URLError as error:
