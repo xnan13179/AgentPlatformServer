@@ -59,6 +59,11 @@ def validate_request(raw):
         raise ValueError("AI 分析选项无效")
     if type(raw.get('extended', False)) is not bool:
         raise ValueError('扩展体检选项无效')
+    credential_audit = raw.get('credentialAudit', False)
+    if type(credential_audit) is not bool:
+        raise ValueError('默认口令验证授权选项无效')
+    if credential_audit and mode != 'network':
+        raise ValueError('默认口令验证仅用于网段检查任务')
     request_id = raw.get("requestId", "")
     if not isinstance(request_id, str) or not 1 <= len(request_id) <= 100:
         raise ValueError("缺少有效 requestId")
@@ -99,7 +104,8 @@ def validate_request(raw):
     return {"requestId": request_id, "mode": mode, "scope": str(network), **options,
             "ports": sorted(set(ports)), "udpPorts": sorted(set(udp_ports)), "timeout": float(timeout),
             "analyze": raw.get("analyze", False), "extended": raw.get('extended', False),
-            "reverseDns": raw.get('reverseDns', mode == 'network'), "note": str(raw.get("note", ""))[:1000]}
+            "reverseDns": raw.get('reverseDns', mode == 'network'), "note": str(raw.get("note", ""))[:1000],
+            "credentialAudit": credential_audit}
 
 
 def targets(scope):

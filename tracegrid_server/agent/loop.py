@@ -50,7 +50,8 @@ def choose_action(engine, run, capabilities):
             label = SPECS[tool][1] if tool in SPECS else tool_labels.get(tool, tool)
             step = {'id': 'a' + str(len(steps) + 1), 'tool': tool, 'dependsOn': [], 'reason': f'用户指定执行：{label}'}
             plan = validate_action_plan({'summary': run['request'].get('note', '') or '按用户自选功能依次执行',
-                                         'steps': steps + [step]}, run['request']['mode'])
+                                         'steps': steps + [step]}, run['request']['mode'],
+                                        allow_credentials=bool(run['request'].get('credentialAudit')))
             result = {'action': 'execute', 'done': False, 'stepId': step['id'], 'tool': tool, 'source': 'user',
                       'checkpoint': checkpoint, 'steeringVersion': run.get('steeringVersion', 0),
                       'observedEvidence': len(run.get('evidence', [])), 'at': now(),
@@ -103,7 +104,8 @@ def choose_action(engine, run, capabilities):
                             or endpoint['port'] not in run['request']['ports']):
                         raise ValueError('智能体选择的端点超出任务范围')
             plan = validate_action_plan({'summary': run['request'].get('note', '') or '按实际观测逐步检查',
-                                         'steps': steps + [step]}, run['request']['mode'])
+                                         'steps': steps + [step]}, run['request']['mode'],
+                                        allow_credentials=bool(run['request'].get('credentialAudit')))
             result.update(done=False, stepId=step['id'], tool=tool, plan={**plan, 'source': 'model'})
         elif kind == 'ask_user':
             question, options = action.get('question'), action.get('options', [])

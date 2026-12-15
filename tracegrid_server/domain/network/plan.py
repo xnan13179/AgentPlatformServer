@@ -41,6 +41,7 @@ SPECS = {
     'app_exposure_audit': ('服务体检', '应用与管理控制台暴露专项核查'),
     'dir_audit': ('服务体检', 'Web 敏感目录与接口路径发现'),
     'web_posture_audit': ('服务体检', 'Web 输出编码、表单与错误回显检查'),
+    'credential_audit': ('服务体检', '默认口令与弱口令验证（需显式授权，默认关闭）'),
     'exposure_review': ('风险分析', '暴露面规则复核'),
 }
 

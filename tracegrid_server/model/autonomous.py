@@ -54,6 +54,10 @@ def available_actions(run, capabilities):
     if run['request'].get('hostname'):
         for key in ('nuclei_baseline', 'nuclei_checks'):
             available.pop(key, None)
+    # Credential attempts are opt-in per task: without the explicit flag the tool must
+    # not even be offered to the model, not merely skipped at the executor.
+    if not run['request'].get('credentialAudit'):
+        available.pop('credential_audit', None)
     review = 'host_review' if host else 'exposure_review'
     available.setdefault(review, {'id': review, 'available': True,
                                  'name': '主机证据汇总' if host else '资产问题与覆盖汇总'})

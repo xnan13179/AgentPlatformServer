@@ -7,7 +7,7 @@ from .network.selections import validate_selections
 DONE = '__agent_done__'
 
 
-def validate_action_plan(raw, mode):
+def validate_action_plan(raw, mode, allow_credentials=False):
     if (not isinstance(raw, dict) or set(raw) != {'summary', 'steps'}
             or not isinstance(raw['summary'], str) or not isinstance(raw['steps'], list)
             or len(raw['steps']) > 128):
@@ -22,6 +22,10 @@ def validate_action_plan(raw, mode):
         if (not isinstance(ident, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', ident)
                 or ident in seen or not isinstance(tool, str) or tool not in registered):
             raise ValueError('动作标识重复或工具未注册')
+        # Credential attempts are opt-in: without the task-level flag the plan is invalid,
+        # so neither the model nor a hand-crafted request can smuggle the tool in.
+        if tool == 'credential_audit' and not allow_credentials:
+            raise ValueError('默认口令验证未获任务级授权，动作无效')
         if not isinstance(deps, list) or any(not isinstance(dep, str) or dep not in seen for dep in deps):
             raise ValueError('动作依赖无效')
         if not isinstance(step['reason'], str) or not step['reason'].strip():
