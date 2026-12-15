@@ -9,6 +9,9 @@ def plan_checks(model, run, capabilities):
     schema = json.loads(json.dumps(PARAMETERS))
     finished = {step['tool'] for step in run['plan']['steps'] if run.get('stepResults', {}).get(step['id'], {}).get('status') in ('completed', 'partial', 'skipped')}
     tools = [name for name, spec in SPECS.items() if (spec[0] in ('服务识别', '服务体检') or name == 'response_verify') and name not in finished]
+    # Credential attempts stay opt-in on every planning path, legacy v2 included.
+    if not run['request'].get('credentialAudit'):
+        tools = [name for name in tools if name != 'credential_audit']
     schema['properties']['steps']['items']['properties']['tool']['enum'] = tools
     step_schema = schema['properties']['steps']['items']
     step_schema['properties']['targets'] = {'type': 'array', 'items': {'type': 'object', 'properties': {
