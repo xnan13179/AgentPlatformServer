@@ -87,6 +87,13 @@ class EvidenceAssistant:
             output = self.model.respond(inputs, [] if final_summary else tools)
             inputs.extend(output)
             calls = [item for item in output if item.get("type") == "function_call"]
+            if final_summary and calls:
+                # Last turn asked for prose but the model still tried to call a tool. Do not
+                # fail the whole task: issue one more tool-free turn and accept the text.
+                inputs.append({'role': 'user', 'content': '不要再调用任何工具。用纯文字给出结论；没有读取到的内容直接列为未检查项。'})
+                output = self.model.respond(inputs, [])
+                inputs.extend(output)
+                calls = [item for item in output if item.get("type") == "function_call"]
             if not calls:
                 if actions and actions.allow_execution and turn == 0 and not getattr(actions, 'changed', False):
                     inputs.append({'role': 'developer', 'content':
