@@ -34,12 +34,25 @@ class SummaryFallbackTests(unittest.TestCase):
         # 最后一次请求必须是不带工具的纯文字请求。
         self.assertEqual(model.calls[-1][1], [])
 
-    def test_still_failing_when_no_text_is_returned(self):
-        model = FakeModel([call()] * 6 + [[]])
+    def test_persistent_tool_calls_fall_back_to_record_digest(self):
+        # 前 4 轮可调工具，第 5 轮与兜底轮仍然只返回工具调用：应给出记录摘要而不是整条任务卡死。
+        model = FakeModel([call()] * 4 + [call(), call()])
         assistant = EvidenceAssistant(model)
-        with self.assertRaises(Exception):
-            assistant.answer({'status': 'running', 'operations': [], 'evidence': [],
-                              'request': {'mode': 'network', 'scope': '10.0.0.1/32'}}, '总结')
+        run = {'status': 'running', 'operations': [], 'evidence': [],
+               'request': {'mode': 'network', 'scope': '10.0.0.1/32'},
+               'assets': [{'id': 'a1', 'name': 'host'}],
+               'findings': [{'severity': 'high', 'title': 'REDIS 服务接受默认口令', 'asset': 'host'}]}
+        answer = assistant.answer(run, '总结', history=[])
+        self.assertIn('按记录汇总', answer)
+        self.assertIn('REDIS 服务接受默认口令', answer)
+        self.assertIn('不是模型分析', answer)
+
+    def test_empty_fallback_answer_returns_record_digest(self):
+        model = FakeModel([call()] * 4 + [call(), []])
+        assistant = EvidenceAssistant(model)
+        answer = assistant.answer({'status': 'running', 'operations': [], 'evidence': [],
+                                   'request': {'mode': 'network', 'scope': '10.0.0.1/32'}}, '总结')
+        self.assertIn('按记录汇总', answer)
 
 
 if __name__ == '__main__':
