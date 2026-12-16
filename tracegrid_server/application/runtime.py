@@ -127,7 +127,26 @@ class Runtime:
         runs = self.db.all('run')
         agents = {agent['id']: agent for agent in self.agents()}
         leased_agents = {item.get('agentId') for item in runs if item.get('dispatchState') == 'leased'}
-        return [self._client_view(run, agents, leased_agents) for run in runs]
+        # The rail only needs identity and status. Returning every operation and evidence body
+        # made one large scan (54 MB) stall the whole list endpoint; detail stays on GET /v1/runs/{id}.
+        result = []
+        for run in runs:
+            # Strip the heavy arrays before the snapshot deep-copies the run; otherwise one
+            # 54 MB scan still costs a full copy even though the list drops it afterwards.
+            light = {**run, 'operations': [], 'evidence': []}
+            for key in ('workerSnapshot', 'legacySnapshot', 'executionRequest', 'submission', 'planning',
+                        'plan', 'stepResults'):
+                light.pop(key, None)
+            state = light.get('agentState')
+            if isinstance(state, dict):
+                light['agentState'] = {key: state[key] for key in ('phase', 'lastAction', 'lastError', 'lastTool')
+                                       if key in state}
+            view = self._client_view(light, agents, leased_agents)
+            view['operationCount'] = len(run.get('operations') or [])
+            view['evidenceCount'] = len(run.get('evidence') or [])
+            view['decisionCount'] = len((run.get('agentState') or {}).get('decisions') or [])
+            result.append(view)
+        return result
 
     def remove(self, ident):
         with self.lock:
