@@ -47,6 +47,16 @@ class SummaryFallbackTests(unittest.TestCase):
         self.assertIn('REDIS 服务接受默认口令', answer)
         self.assertIn('不是模型分析', answer)
 
+    def test_batched_calls_are_truncated_not_fatal(self):
+        many = [{'type': 'function_call', 'call_id': 'c%d' % i, 'name': 'get_task_evidence', 'arguments': '{}'}
+                for i in range(6)]
+        model = FakeModel([many, text('结论：按记录汇总。')])
+        assistant = EvidenceAssistant(model)
+        run = {'status': 'running', 'operations': [], 'evidence': [],
+               'request': {'mode': 'network', 'scope': '10.0.0.1/32'}}
+        answer = assistant.answer(run, '总结', history=[])
+        self.assertIn('结论', answer)
+
     def test_empty_fallback_answer_returns_record_digest(self):
         model = FakeModel([call()] * 4 + [call(), []])
         assistant = EvidenceAssistant(model)

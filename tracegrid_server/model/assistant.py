@@ -132,7 +132,12 @@ class EvidenceAssistant:
                 if not text.strip():
                     raise ModelError("模型没有返回文字结论", code='empty_answer')
                 return text[:20000]
-            if final_summary or len(calls) > 4:
+            if len(calls) > 4:
+                # A provider glitch may batch more calls than the budget allows. Execute the
+                # first four instead of failing the whole summary; every call is still
+                # validated against the same allowlist before it runs.
+                calls = calls[:4]
+            if final_summary:
                 raise ModelError("模型工具调用超过限制", code='tool_limit')
             for call in calls:
                 try:
