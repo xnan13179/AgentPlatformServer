@@ -6,6 +6,7 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from ..domain.arrival_history import retained_arrivals
 from ..domain.agents import allowed, identifier, online
 from ..domain.scope import validate_request
 from ..domain.network.plan import default_plan, validate_plan
@@ -53,6 +54,8 @@ class Runtime:
             if not policy.get('enabled', True):
                 continue
             agent = registered.get(ident, {'id': ident, 'lastSeen': None, 'network': {'available': False, 'interfaces': []}, 'networkTools': []})
+            if any(agent.get(k) != policy[k] for k in ('siteId', 'networkId')):
+                agent.pop('recentArrivals', None)
             result.append({**agent, 'siteId': policy['siteId'], 'networkId': policy['networkId'], 'name': agent_name(agent.get('network')),
                            'allowedScopes': interface_scopes(agent.get('network')), 'scopeSource': 'agent-interfaces',
                            'online': bool(agent['lastSeen'] and online(agent))})
@@ -71,7 +74,13 @@ class Runtime:
                  'lastSeen': now(), 'network': network, 'networkTools': tools, 'hostTools': host_tools,
                  'execution': body.get('execution', {}), 'version': str(body.get('version', ''))[:40],
                  'agentLoopVersion': body.get('agentLoopVersion') if body.get('agentLoopVersion') in (1, 2) else 0}
-        self.db.put('agent', agent)
+        with self.lock:
+            try:
+                previous = self.db.get('agent', ident)
+            except KeyError:
+                previous = None
+            agent['recentArrivals'] = retained_arrivals(agent, previous)
+            self.db.put('agent', agent)
         return {'agentId': ident, 'siteId': policy['siteId'], 'networkId': policy['networkId'], 'heartbeatSeconds': 5}
 
     def _agent(self, ident):

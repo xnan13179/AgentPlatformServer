@@ -27,6 +27,19 @@ class Database:
         with self.lock:
             return [json.loads(row[0]) for row in self.connection.execute('SELECT body FROM documents WHERE kind=? ORDER BY rowid', (kind,))]
 
+    def inspection_candidates(self, scope, excluded):
+        # Narrow by metadata before loading potentially very large task payloads into Python.
+        with self.lock:
+            rows = self.connection.execute("""
+                SELECT id FROM documents WHERE kind='run' AND id<>?
+                AND json_extract(body, '$.status') IN ('completed', 'partial')
+                AND json_extract(body, '$.siteId')=? AND json_extract(body, '$.networkId')=?
+                AND json_extract(body, '$.agentId')=? AND json_extract(body, '$.request.mode')=?
+                AND json_extract(body, '$.request.scope')=?
+                ORDER BY julianday(json_extract(body, '$.operations[#-1].completedAt')) DESC
+            """, (excluded, *scope))
+            return [row[0] for row in rows]
+
     def put(self, kind, value):
         with self.lock, self.connection:
             self.connection.execute('INSERT INTO documents(kind,id,body) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body',
