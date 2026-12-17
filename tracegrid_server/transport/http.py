@@ -92,6 +92,8 @@ def make_server(settings, runtime):
                     ident = parts[2]
                     if self.command == 'GET' and len(parts) == 3:
                         return self.reply(200, client_snapshot(runtime.get(ident)))
+                    if self.command == 'GET' and parts[3:] == ['revision']:
+                        return self.reply(200, {'revision': runtime.db.run_revision(ident)})
                     if self.command == 'GET' and parts[3:] == ['review-history']:
                         return self.reply(200, history(runtime, ident))
                     if self.command == 'POST' and parts[3:] == ['review-summary']:

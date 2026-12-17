@@ -10,6 +10,8 @@ class Database:
     def __init__(self, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self._revisions = {}
+        self._data_version = None
         self.connection = sqlite3.connect(path, check_same_thread=False)
         self.connection.execute('PRAGMA journal_mode=WAL')
         self.connection.execute('PRAGMA foreign_keys=ON')
@@ -27,6 +29,22 @@ class Database:
         with self.lock:
             return [json.loads(row[0]) for row in self.connection.execute('SELECT body FROM documents WHERE kind=? ORDER BY rowid', (kind,))]
 
+    def run_revision(self, ident):
+        # Polling should not hydrate or copy a multi-megabyte evidence log until it changes.
+        with self.lock:
+            version = self.connection.execute('PRAGMA data_version').fetchone()[0]
+            if version != self._data_version:
+                self._revisions.clear()
+                self._data_version = version
+            if ident not in self._revisions:
+                row = self.connection.execute(
+                    "SELECT json_extract(body,'$.revision') FROM documents WHERE kind='run' AND id=?", (ident,)
+                ).fetchone()
+                if not row:
+                    raise KeyError('记录不存在')
+                self._revisions[ident] = row[0]
+            return self._revisions[ident]
+
     def inspection_candidates(self, scope, excluded):
         # Narrow by metadata before loading potentially very large task payloads into Python.
         with self.lock:
@@ -42,6 +60,8 @@ class Database:
 
     def put(self, kind, value):
         with self.lock, self.connection:
+            if kind == 'run':
+                self._revisions.pop(value['id'], None)
             self.connection.execute('INSERT INTO documents(kind,id,body) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body',
                                     (kind, value['id'], json.dumps(value, ensure_ascii=False)))
         return copy.deepcopy(value)

@@ -75,6 +75,14 @@ class InspectionTests(unittest.TestCase):
                                              'conflict': False, 'facts': [{'issueKey': 'config'}]}])
         self.model.respond.assert_not_called()
 
+    def test_revision_poll_does_not_read_evidence_and_updates_after_writes(self):
+        self.db.put('run', {**task('current', 12), 'revision': 19})
+        self.assertEqual(self.request('current/revision'), (200, {'revision': 19}))
+        self.db.change('run', 'current', lambda run: run.update(revision=20))
+        self.assertEqual(self.request('current/revision'), (200, {'revision': 20}))
+        self.assertEqual(self.request('unknown/revision')[0], 404)
+        self.assertEqual(self.request('current/revision', token='bad')[0], 403)
+
     def test_one_tool_free_request_with_numbers_only_and_reuse(self):
         self.assertEqual(self.request(body=self.body), (200, {'text': '汇总结果', 'cached': False}))
         self.assertEqual(self.request(body=self.body)[1]['cached'], True)
