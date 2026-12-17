@@ -31,6 +31,23 @@ class AnalysisRecoveryTests(unittest.TestCase):
     def tearDown(self):
         self.runtime.close(); self.db.close(); self.folder.cleanup()
 
+    def test_final_reading_changes_focus_without_changing_evidence(self):
+        from tracegrid_server.model.assistant import EvidenceAssistant
+        model = Mock()
+        model.respond.return_value = [{'type': 'message', 'content': [{'type': 'output_text', 'text': '结论'}]}]
+        self.runtime.assistant = EvidenceAssistant(model)
+        for i, (role, keyword) in enumerate([('manager', '拍板'), ('operations', '如何判断完成'),
+                                            ('security', '排除误报'), ('office', '直接转发')]):
+            ident = 'reading' + str(i)
+            self.db.put('run', {**self.run, 'id': ident, 'analysisProfile': {'audience': role, 'detail': 'brief'}})
+            self.runtime._analyze(ident)
+            output = self.runtime.get(ident)
+            self.assertEqual(output['aiSummary'], '结论')
+            self.assertEqual(output['evidence'], self.run['evidence'])
+            self.assertIn(keyword, model.respond.call_args.args[0][0]['content'])
+        self.assertEqual(model.respond.call_count, 4)
+        self.assertEqual(len({call.args[0][2]['content'] for call in model.respond.call_args_list}), 1)
+
     def test_transient_failure_retries_only_summary_and_preserves_collection(self):
         self.assistant.answer.side_effect = [ModelError('private provider details', code='timeout', retryable=True), '证据分析完成']
         with patch('tracegrid_server.application.model_analysis.sleep'):

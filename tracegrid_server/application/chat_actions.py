@@ -10,6 +10,7 @@ class ChatActions:
     def __init__(self, runtime, ident, question):
         self.runtime, self.ident, self.question = runtime, ident, question
         self.allow_execution = False
+        self.analysis_profile = None
         self.started_ids, self.cache = [], {}
 
     def snapshot(self):
@@ -54,6 +55,8 @@ class ChatActions:
                'udpPorts': previous.get('udpPorts', []) if inherit else DEFAULT_UDP_PORTS,
                'reverseDns': previous.get('reverseDns', True) if inherit else True,
                'timeout': previous['timeout'], 'note': self.question[:1000]}
+        if self.analysis_profile:
+            raw['analysisProfile'] = self.analysis_profile
         children = self.runtime.create(raw)
         for child in children:
             self.runtime.update(child['id'], lambda value: value.update(parentRunId=self.ident))

@@ -94,6 +94,26 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(json.loads(inputs[1]['content'])['本次响应地址'], 1)
         self.assertEqual(self.model.respond.call_args.kwargs['max_output_tokens'], 1200)
 
+    def test_one_set_of_metrics_distinct_readers_cached_per_profile_same_auto_budget(self):
+        self.body['metrics']['affected'] = 1
+        first = {**self.body, 'analysisProfile': {'audience': 'manager', 'detail': 'brief'}, 'automatic': True}
+        second = {**self.body, 'analysisProfile': {'audience': 'office', 'detail': 'detailed'}}
+        self.assertEqual(self.request(body=first)[0], 200)
+        self.assertEqual(self.request(body={**second, 'automatic': True})[0], 400)
+        self.assertEqual(self.request(body=second)[1]['cached'], False)
+        self.assertEqual(self.request(body=first)[1]['cached'], True)
+        self.assertEqual(self.request(body=second)[1]['cached'], True)
+        self.assertEqual(self.model.respond.call_count, 2)
+        a, b = (call.args[0] for call in self.model.respond.call_args_list)
+        self.assertEqual(a[1], b[1])
+        self.assertEqual(json.loads(a[1]['content'])['有待跟进问题的设备数'], 1)
+        self.assertIn('拍板', a[0]['content'])
+        self.assertIn('直接转发', b[0]['content'])
+        for profile in [[], {'audience': 'admin', 'detail': 'brief'}, {'detail': 'brief'},
+                        {**first['analysisProfile'], 'prompt': 'untrusted'}]:
+            self.assertEqual(self.request(body={**self.body, 'analysisProfile': profile})[0], 400)
+        self.assertEqual(self.model.respond.call_count, 2)
+
     def test_automatic_budget_per_site_network_and_manual_override(self):
         self.db.put('run', task('other', 13))
         auto = {**self.body, 'automatic': True}

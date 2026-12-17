@@ -101,7 +101,8 @@ def make_server(settings, runtime):
                     if self.command == 'POST' and parts[3:] == ['commands']:
                         return self.reply(200, client_snapshot(runtime.command(ident, body.get('action'))))
                     if self.command == 'POST' and parts[3:] == ['chat']:
-                        return self.reply(200, runtime.chat_turn(ident, body.get('question'), body.get('context', '')))
+                        return self.reply(200, runtime.chat_turn(ident, body.get('question'), body.get('context', ''),
+                                                                  body.get('analysisProfile')))
                 return self.reply(404, {'error': '接口不存在'})
             except ConnectionError:
                 self.close_connection = True

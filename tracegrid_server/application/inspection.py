@@ -6,6 +6,7 @@ from datetime import datetime
 
 from ..domain.errors import RequestError
 from ..model.errors import ModelError
+from ..model.analysis_profile import analysis_profile, guidance
 
 
 def _time(value):
@@ -96,13 +97,14 @@ METRICS = {
     'unknown': '身份待核实', 'unlisted': '清单外设备', 'moved': '登记地址变化',
     'conflict': '地址身份冲突', 'unseen': '基线本次未见',
     'issues': '问题项', 'verified': '有确认依据的漏洞项', 'suspected': '待核实漏洞项',
-    'excluded': '复核排除项', 'urgent': '优先跟进项', 'open': '待跟进项',
+    'excluded': '复核排除项', 'urgent': '优先跟进项', 'open': '待跟进项', 'affected': '有待跟进问题的设备数',
     'exposure': '暴露项', 'configuration': '配置项', 'important': '重点设备待跟进项',
 }
-INSTRUCTION = ('仅依据输入的汇总数，用简体中文写三句不超过180字的值班摘要，分别说明变化、'
-               '证据可信度和首要处置建议，引用关键数字。未提供的字段是未知值。基线指管理员导入的清单。'
+EVIDENCE_RULES = ('未提供的字段是未知值。基线指管理员导入的清单。'
                '部分完成或检查条件变化时只描述已观察到的正向差异。区分地址和设备，勿推断离线、入侵、'
                '违规、已修复或具体漏洞，勿将端口、配置或待核实项计为确认漏洞。使用纯文本。')
+INSTRUCTION = ('仅依据输入的汇总数，用简体中文写三句不超过180字的值班摘要，分别说明变化、'
+               '证据可信度和首要处置建议，引用关键数字。' + EVIDENCE_RULES)
 
 
 def _digest(value):
@@ -117,7 +119,8 @@ class InspectionSummaries:
 
     def generate(self, runtime, ident, body):
         metrics, auto = body.get('metrics'), body.get('automatic', False)
-        if (set(body) - {'metrics', 'automatic', 'comparison'} or type(auto) is not bool
+        profile = analysis_profile(body.get('analysisProfile'))
+        if (set(body) - {'metrics', 'automatic', 'comparison', 'analysisProfile'} or type(auto) is not bool
                 or not isinstance(metrics, dict) or not {'addresses', 'issues', 'open'} <= metrics.keys() <= METRICS.keys()
                 or any(type(v) is not int or not 0 <= v <= 1000000 for v in metrics.values())
                 or body.get('comparison') not in ('none', 'limited', 'full')):
@@ -125,13 +128,17 @@ class InspectionSummaries:
         run = runtime.get(ident)
         if run['status'] not in ('partial', 'completed') or run['request']['mode'] not in ('network', 'tcp'):
             raise RequestError('请等待本次网络体检结束')
+        profile = profile or run.get('analysisProfile')
         data = {METRICS[k]: v for k, v in metrics.items()}
         data['完成度'] = '部分完成' if run['status'] == 'partial' else '已完成'
         data['历史参照'] = {'none': '无', 'limited': '覆盖有限', 'full': '同条件完整记录'}[body['comparison']]
         if (data['完成度'] == '部分完成' or body['comparison'] != 'full') and 'missing' in metrics:
             raise RequestError('覆盖有限，不能计算未见地址')
         model = runtime.settings.model
-        key = _digest([ident, model, data, INSTRUCTION])
+        instruction = INSTRUCTION if not profile else (
+            '仅依据输入的汇总数，用简体中文写一份不超过 360 字的巡检解读。引用关键数字，从变化、'
+            '证据和优先事项中挑选对读者最有用的信息。' + EVIDENCE_RULES + guidance(profile))
+        key = _digest([ident, model, data, instruction])
         budget = _digest(_scope(run)[:2])
         today = datetime.now().date().isoformat()
         with self.lock:
@@ -153,7 +160,7 @@ class InspectionSummaries:
                 runtime.db.put('inspectionBudget', {'id': budget, 'day': today})
             self.pending.add(key)
         try:
-            inputs = [{'role': 'developer', 'content': INSTRUCTION},
+            inputs = [{'role': 'developer', 'content': instruction},
                       {'role': 'user', 'content': json.dumps(data, ensure_ascii=False)}]
             output = runtime.assistant.model.respond(inputs, [], max_output_tokens=1200)
             text = '\n'.join(p.get('text', '') for item in output if item.get('type') == 'message'

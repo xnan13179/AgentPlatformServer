@@ -1,6 +1,7 @@
 """Bounded evidence loop, with explicit interactive routing and execution context."""
 import json
 from .responses import ModelError
+from .analysis_profile import guidance
 from .chat_context import chat_snapshot, encode_view, asset_detail, evidence_detail, find_assets
 from .routing import classify, REFUSAL
 from .action_tools import ACTION_TOOLS
@@ -54,14 +55,16 @@ class EvidenceAssistant:
         return plan_checks(self.model, run, capabilities)
 
     def chat(self, run, question, history, actions):
-        route = classify(self.model, question, history)
+        route = classify(self.model, question, [
+            {'role': turn['role'], 'content': turn['content']} for turn in history
+        ])
         if route['intent'] == 'unrelated':
             return REFUSAL
         actions.allow_execution = route['actionRequested']
         return self.answer(run, question, history, actions)
 
     def answer(self, run, question, history=None, actions=None):
-        inputs = [{"role": "developer", "content": INSTRUCTIONS}]
+        inputs = [{"role": "developer", "content": INSTRUCTIONS + guidance(run.get('analysisProfile'))}]
         if history:
             inputs.extend({'role': item['role'], 'content': item['content'][:4000]}
                           for item in history[-6:] if item.get('role') in ('user', 'assistant') and isinstance(item.get('content'), str))

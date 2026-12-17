@@ -11,6 +11,7 @@ from ..domain.agents import allowed, identifier, online
 from ..domain.scope import validate_request
 from ..domain.network.plan import default_plan, validate_plan
 from ..model.responses import ModelError
+from ..model.analysis_profile import analysis_profile
 from ..domain.host_plan import validate_host_plan
 from ..domain.snapshots import accept_snapshot, client_snapshot
 from ..domain.run_state import retryable
@@ -107,6 +108,7 @@ class Runtime:
     def create(self, raw):
         if not isinstance(raw, dict):
             raise RequestError('任务请求必须为对象')
+        profile = analysis_profile(raw.get('analysisProfile'))
         requested = raw.get('agentIds') or ([raw['agentId']] if raw.get('agentId') else [])
         if (not isinstance(requested, list) or not 1 <= len(requested) <= 64
                 or any(not isinstance(ident, str) for ident in requested) or len(set(requested)) != len(requested)):
@@ -153,6 +155,8 @@ class Runtime:
         with self.lock:
             previous = [run for run in self.db.all('run') if run.get('submissionId') == request['requestId']]
             signature = {'request': request, 'agentIds': sorted(requested), 'scopes': scopes}
+            if profile:
+                signature['analysisProfile'] = profile
             if previous:
                 if any(run['submission'] != signature for run in previous):
                     raise ValueError('相同 requestId 不可修改目标或采集点')
@@ -174,6 +178,9 @@ class Runtime:
                        'dispatchState': 'chat' if mode == 'chat' else 'queued', 'desiredStatus': 'running', 'commandVersion': 0,
                        'planning': mode in ('network', 'local'), 'operations': [], 'evidence': [], 'processed': 0, 'total': 0,
                        'summary': '控制中心已连接。可指定采集点进行资源发现与安全体检。' if mode == 'chat' else '', 'error': ''}
+                # Presentation is stored on the run only, never in a planner or collector request.
+                if profile:
+                    run['analysisProfile'] = profile
                 if runs:
                     run['parentRunId'] = runs[0]['id']
                 self.db.put('run', run)
@@ -370,7 +377,8 @@ class Runtime:
                     value['status'] = 'running'
             return self.update(ident, change)
 
-    def chat_turn(self, ident, question, context=''):
+    def chat_turn(self, ident, question, context='', profile=None):
+        profile = analysis_profile(profile)
         if not isinstance(question, str) or not 1 <= len(question.strip()) <= 4000 or not isinstance(context, str) or len(context) > 1000:
             raise ValueError('提问或上下文无效')
         with self.lock:
@@ -382,14 +390,20 @@ class Runtime:
         actions.context = context
         try:
             run = actions.snapshot()
+            if profile:
+                run['analysisProfile'] = profile
+            actions.analysis_profile = run.get('analysisProfile')
             try:
                 answer = self.assistant.chat(run, question, run.get('conversation', []), actions)
             except Exception:
                 if not actions.started_ids:
                     raise
                 answer = '后台任务已启动，但模型总结未完成；请在任务列表查看进度和证据。'
+            reply = {'role': 'assistant', 'content': answer}
+            if actions.analysis_profile:
+                reply['analysisProfile'] = actions.analysis_profile
             self.update(ident, lambda value: value.update(conversation=(value.get('conversation', []) + [
-                {'role': 'user', 'content': question}, {'role': 'assistant', 'content': answer}])[-40:]))
+                {'role': 'user', 'content': question}, reply])[-40:]))
             return {'text': answer, 'run': client_snapshot(self.get(ident)),
                     'startedRuns': [client_snapshot(self.get(value)) for value in actions.started_ids]}
         finally:
